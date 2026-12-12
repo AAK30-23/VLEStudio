@@ -326,6 +326,51 @@ class TestAzeotropeRefinement(unittest.TestCase):
         self.assertIsNone(result)
 
 
+class TestBubblePointBranchContinuity(unittest.TestCase):
+    """Регрессия: PR не должен перескакивать на другую ветвь у x1=0."""
+
+    def test_ethanol_water_pr_txy_starts_continuously(self):
+        result = calculate_txy(
+            temperature_min_K=300.0,
+            temperature_max_K=450.0,
+            pressure_Pa=101325.0,
+            n_points=51,
+            mixture="ETHANOL_WATER",
+            model="PR",
+        )
+        self.assertLess(
+            abs(result["temperature_K"][1] - result["temperature_K"][0]),
+            20.0,
+            "T-x-y: скачок температуры между x1=0 и первой внутренней точкой",
+        )
+        self.assertLess(
+            abs(result["y1"][1] - result["y1"][0]),
+            0.5,
+            "T-x-y: скачок состава пара у чистого второго компонента",
+        )
+
+    def test_ethanol_water_pr_pxy_starts_continuously(self):
+        result = calculate_pxy(
+            temperature_K=325.0,
+            pressure_min_Pa=10000.0,
+            pressure_max_Pa=1000000.0,
+            n_points=51,
+            mixture="ETHANOL_WATER",
+            model="PR",
+        )
+        self.assertLess(
+            result["pressure_Pa"][1],
+            2.5 * result["pressure_Pa"][0],
+            "P-x-y: давление первой внутренней точки несовместимо "
+            "с давлением насыщения чистой воды",
+        )
+        self.assertLess(
+            abs(result["y1"][1] - result["y1"][0]),
+            0.5,
+            "P-x-y: скачок состава пара у чистого второго компонента",
+        )
+
+
 class TestFullDiagramMatrix(unittest.TestCase):
     """Smoke-тесты всех 8 комбинаций смеси, модели и типа диаграммы."""
 
