@@ -1199,7 +1199,6 @@ def calculate_pxy(
         "pressure_Pa": pressures,
         "x1": xs,
         "y1": ys,
-        "kij": kij,
         "azeotrope": (
             {
                 "pressure_Pa": azeotrope[0],
