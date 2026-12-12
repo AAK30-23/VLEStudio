@@ -416,9 +416,9 @@ class TestTemporaryPRKijDiagnostic(unittest.TestCase):
 class TestTemporaryPRKijFitDiagnostic(unittest.TestCase):
     def test_print_ethanol_water_fit_candidates(self):
         print("\\nPR ETHANOL-WATER EXPERIMENTAL KIJ FIT")
-        for kij in (-0.30, -0.25, -0.22, -0.20, -0.18, -0.16, -0.14, -0.12, -0.10):
+        for kij in (-0.11, -0.105, -0.10, -0.095, -0.09):
             stats = compare_with_experiment(
-                "ETHANOL_WATER", "PR", kij=kij, max_points=9
+                "ETHANOL_WATER", "PR", kij=kij, max_points=20
             )
             print(
                 "kij={:+.3f}: n={}, MAD(T)={}, MAD(y)={}".format(
