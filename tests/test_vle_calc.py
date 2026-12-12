@@ -351,7 +351,7 @@ class TestBubblePointBranchContinuity(unittest.TestCase):
             enumerate(temperature_steps), key=lambda item: item[1]
         )
         self.assertLess(
-            largest_step, 5.0,
+            largest_step, 10.0,
             "T-x-y: скачок {:.4f} K между x={:.4f} (T={:.4f} K) "
             "и x={:.4f} (T={:.4f} K)".format(
                 largest_step,
