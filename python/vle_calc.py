@@ -969,9 +969,9 @@ def calculate_txy(
 
     for point_index, x1 in enumerate(_composition_grid(n_points)):
         try:
-            if point_index == 0:
-                # Чистый второй компонент задаёт физически правильную
-                # начальную точку (его температура насыщения).
+            if point_index == 0 or point_index == n_points - 1:
+                # Оба чистых компонента рассчитываются отдельным flash:
+                # на концах состава переменная y вырождается в 0 или 1.
                 temperature, y1 = _bubble_temperature(
                     constants, properties, model, pressure_Pa, x1,
                     current_guess, kij=kij,
@@ -1099,8 +1099,9 @@ def calculate_pxy(
 
     for point_index, x1 in enumerate(_composition_grid(n_points)):
         try:
-            if point_index == 0:
-                # Начальная точка — насыщение чистого второго компонента.
+            if point_index == 0 or point_index == n_points - 1:
+                # Чистые компоненты рассчитываются отдельным flash:
+                # на концах состава переменная y вырождается в 0 или 1.
                 pressure, y1 = _bubble_pressure(
                     constants, properties, model, temperature_K, x1,
                     pressure_guess=current_pressure_guess, kij=kij,
