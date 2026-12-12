@@ -5,6 +5,7 @@
 #include <QFont>
 #include <QRectF>
 #include <algorithm>
+#include <cmath>
 
 DiagramWidget::DiagramWidget(QWidget *parent)
     : QWidget(parent),
@@ -246,22 +247,38 @@ void DiagramWidget::paintEvent(QPaintEvent *event)
         }
 
         QPainterPath path;
+        bool segmentStarted = false;
 
-        path.moveTo(transformPoint(points.first()));
+        // Не соединяем точки через разрывы или неконечные значения.
+        for (const QPointF &point : points) {
+            if (!std::isfinite(point.x()) || !std::isfinite(point.y())
+                || point.x() < 0.0 || point.x() > 1.0) {
+                segmentStarted = false;
+                continue;
+            }
 
-        for (int i = 1; i < points.size(); ++i) {
-            path.lineTo(transformPoint(points[i]));
+            const QPointF screenPoint = transformPoint(point);
+            if (!segmentStarted) {
+                path.moveTo(screenPoint);
+                segmentStarted = true;
+            } else {
+                path.lineTo(screenPoint);
+            }
         }
 
         painter.setBrush(Qt::NoBrush);
         painter.setPen(QPen(color, 2.5));
         painter.drawPath(path);
 
-        // Отображение расчётных точек
+        // Отображаем только корректные расчётные точки.
         painter.setBrush(color);
         painter.setPen(Qt::NoPen);
 
         for (const QPointF &point : points) {
+            if (!std::isfinite(point.x()) || !std::isfinite(point.y())
+                || point.x() < 0.0 || point.x() > 1.0) {
+                continue;
+            }
             painter.drawEllipse(
                 transformPoint(point),
                 3.5,
