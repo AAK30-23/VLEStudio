@@ -541,6 +541,13 @@ def _detect_azeotrope(xs, ys, values, evaluate=None):
         if difference * next_difference < 0.0:
             candidates.append((x, next_x))
 
+    print(
+        "AZEOTROPE_DIAG candidates={} differences={}".format(
+            candidates,
+            [round(float(y) - float(x), 8) for x, y in zip(xs, ys)],
+        ),
+        flush=True,
+    )
     for left_x, right_x in candidates:
         try:
             if left_x == right_x:
@@ -556,11 +563,21 @@ def _detect_azeotrope(xs, ys, values, evaluate=None):
                 )
 
             value_az, y_az = evaluate(x_az)
+            print(
+                "AZEOTROPE_DIAG root x={} y={} value={}".format(
+                    x_az, y_az, value_az
+                ),
+                flush=True,
+            )
             if abs(float(y_az) - x_az) <= 1e-7:
                 return float(value_az), float(x_az)
-        except Exception:
-            # Не сообщаем неподтверждённый корень, если flash в интервале
-            # неустойчив или не сходится.
+        except Exception as error:
+            print(
+                "AZEOTROPE_DIAG failed bracket=({}, {}) error={!r}".format(
+                    left_x, right_x, error
+                ),
+                flush=True,
+            )
             continue
 
     return None
