@@ -390,6 +390,28 @@ def _bubble_fugacity_residuals(
     return residuals
 
 
+def _wilson_vapor_guess(constants, temperature_K, pressure_Pa, xs):
+    """Wilson K-value estimate used only as a numerical initial guess."""
+    T = float(temperature_K)
+    P = float(pressure_Pa)
+    if T <= 0.0 or P <= 0.0:
+        raise ValueError("T и P должны быть положительными")
+
+    log_K = []
+    for Tc, Pc, omega in zip(constants.Tcs, constants.Pcs, constants.omegas):
+        value = math.log(float(Pc) / P) + 5.373 * (1.0 + float(omega)) * (
+            1.0 - float(Tc) / T
+        )
+        log_K.append(max(min(value, 50.0), -50.0))
+
+    K = [math.exp(value) for value in log_K]
+    terms = [float(xs[i]) * K[i] for i in range(2)]
+    total = sum(terms)
+    if not math.isfinite(total) or total <= 0.0:
+        return min(max(float(xs[0]), 1e-8), 1.0 - 1e-8)
+    return min(max(terms[0] / total, 1e-8), 1.0 - 1e-8)
+
+
 def _refine_bubble_temperature(
     flasher, state, pressure_Pa, x1, model, constants, properties
 ):
@@ -406,7 +428,12 @@ def _refine_bubble_temperature(
     if x1 >= 1.0 - 1e-12:
         return float(state.T), 1.0
 
-    y_guess = min(max(float(state.gas.zs[0]), 1e-8), 1.0 - 1e-8)
+    # FlashVL may return a vapor root from a different branch. Wilson K-values
+    # provide a composition-aware initial estimate; the fugacity equations below
+    # still determine the final equilibrium state.
+    y_guess = _wilson_vapor_guess(
+        constants, state.T, pressure_Pa, xs
+    )
 
     def residuals(variables):
         T, y1 = variables
@@ -449,7 +476,11 @@ def _refine_bubble_pressure(
     if x1 >= 1.0 - 1e-12:
         return float(state.P), 1.0
 
-    y_guess = min(max(float(state.gas.zs[0]), 1e-8), 1.0 - 1e-8)
+    # Estimate vapor composition from component volatility rather than assuming
+    # y1 ~= x1, which is especially poor near pure-component endpoints.
+    y_guess = _wilson_vapor_guess(
+        constants, temperature_K, state.P, xs
+    )
 
     def residuals(variables):
         log_P, y1 = variables
