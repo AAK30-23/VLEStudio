@@ -4,6 +4,7 @@
 """
 
 from functools import partial
+import os
 
 from scipy.optimize import differential_evolution
 
@@ -204,6 +205,7 @@ def fit_binary_interaction_parameter(
         model=model,
         max_points=max_points,
     )
+    worker_count = max(2, min(4, os.cpu_count() or 2))
     result = differential_evolution(
         objective,
         bounds=[(lower_bound, upper_bound)],
@@ -214,7 +216,7 @@ def fit_binary_interaction_parameter(
         mutation=(0.5, 1.0),
         recombination=0.7,
         seed=42,
-        workers=-1,
+        workers=worker_count,
         updating="deferred",
         polish=True,
     )
