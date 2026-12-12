@@ -6,6 +6,8 @@ from pathlib import Path
 PROJECT_DIR = Path(__file__).resolve().parents[1]
 sys.path.insert(0, str(PROJECT_DIR / "python"))
 
+from vle_analysis import compare_with_experiment
+
 from vle_calc import (
     calculate_pr,
     calculate_txy,
@@ -409,6 +411,21 @@ class TestTemporaryPRKijDiagnostic(unittest.TestCase):
             except Exception as error:
                 p_result = "ERROR {}".format(error)
             print("kij={:+.3f}: {} | {}".format(kij, t_result, p_result))
+
+
+class TestTemporaryPRKijFitDiagnostic(unittest.TestCase):
+    def test_print_ethanol_water_fit_candidates(self):
+        print("\\nPR ETHANOL-WATER EXPERIMENTAL KIJ FIT")
+        for kij in (-0.30, -0.25, -0.22, -0.20, -0.18, -0.16, -0.14, -0.12, -0.10):
+            stats = compare_with_experiment(
+                "ETHANOL_WATER", "PR", kij=kij, max_points=9
+            )
+            print(
+                "kij={:+.3f}: n={}, MAD(T)={}, MAD(y)={}".format(
+                    kij, stats["point_count"],
+                    stats["temperature_mad_K"], stats["y1_mad"]
+                )
+            )
 
 
 class TestFullDiagramMatrix(unittest.TestCase):
