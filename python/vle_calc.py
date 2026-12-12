@@ -412,6 +412,186 @@ def _wilson_vapor_guess(constants, temperature_K, pressure_Pa, xs):
     return min(max(terms[0] / total, 1e-8), 1.0 - 1e-8)
 
 
+
+def _pr_bubble_log_residual(
+    flasher, temperature_K, pressure_Pa, xs, vapor_guess,
+):
+    """
+    Bubble-point residual for a phi-phi PR model.
+
+    For a fixed liquid composition, iterate the vapor composition from
+    y_i proportional to x_i*phi_i^L/phi_i^V. The scalar bubble condition is
+    sum(x_i*phi_i^L/phi_i^V) = 1. This avoids solving T/P and y simultaneously,
+    which was converging to remote or bound-limited roots for polar mixtures.
+    """
+    T = float(temperature_K)
+    P = float(pressure_Pa)
+    liquid = flasher.liquid.to(T=T, P=P, zs=xs)
+    lnphis_l = [float(v) for v in liquid.lnphis()]
+    y1 = min(max(float(vapor_guess), 1e-12), 1.0 - 1e-12)
+
+    converged = False
+    for _ in range(250):
+        ys = [y1, 1.0 - y1]
+        gas = flasher.gas.to(T=T, P=P, zs=ys)
+        lnphis_v = [float(v) for v in gas.lnphis()]
+        log_terms = [
+            math.log(float(xs[i])) + lnphis_l[i] - lnphis_v[i]
+            for i in range(2)
+        ]
+        maximum = max(log_terms)
+        scaled = [math.exp(value - maximum) for value in log_terms]
+        total = sum(scaled)
+        target_y1 = scaled[0] / total
+        next_y1 = 0.5*y1 + 0.5*target_y1
+        if abs(next_y1 - y1) < 1e-12:
+            y1 = next_y1
+            converged = True
+            break
+        y1 = next_y1
+
+    if not converged:
+        raise RuntimeError(
+            "Не сошлась итерация состава пара для PR bubble-point"
+        )
+
+    ys = [y1, 1.0 - y1]
+    gas = flasher.gas.to(T=T, P=P, zs=ys)
+    lnphis_v = [float(v) for v in gas.lnphis()]
+    log_terms = [
+        math.log(float(xs[i])) + lnphis_l[i] - lnphis_v[i]
+        for i in range(2)
+    ]
+    maximum = max(log_terms)
+    log_sum = maximum + math.log(
+        sum(math.exp(value - maximum) for value in log_terms)
+    )
+    return log_sum, y1
+
+
+def _find_pr_bubble_temperature(
+    flasher, state, pressure_Pa, x1, constants,
+):
+    """Find the continuous PR bubble-temperature root at fixed pressure."""
+    xs = [float(x1), 1.0 - float(x1)]
+    center = float(state.T)
+    lower = max(180.0, center - 120.0)
+    upper = min(800.0, center + 120.0)
+
+    def evaluate(T):
+        seed = _wilson_vapor_guess(constants, T, pressure_Pa, xs)
+        return _pr_bubble_log_residual(
+            flasher, T, pressure_Pa, xs, seed
+        )[0]
+
+    samples = []
+    for index in range(49):
+        T = lower + (upper - lower)*index/48.0
+        try:
+            samples.append((T, evaluate(T)))
+        except Exception:
+            continue
+
+    brackets = []
+    for left, right in zip(samples, samples[1:]):
+        if left[1] == 0.0:
+            brackets.append((left[0], left[0]))
+        elif left[1]*right[1] < 0.0:
+            brackets.append((left[0], right[0]))
+    if not brackets:
+        raise RuntimeError(
+            "Не найден интервал корня PR bubble-point по температуре "
+            "в диапазоне [{:.3f}, {:.3f}] K".format(lower, upper)
+        )
+
+    lo, hi = min(
+        brackets, key=lambda pair: abs(0.5*(pair[0] + pair[1]) - center)
+    )
+    if lo == hi:
+        root = lo
+    else:
+        root = brentq(evaluate, lo, hi, xtol=1e-10, rtol=1e-12, maxiter=150)
+
+    y_seed = _wilson_vapor_guess(constants, root, pressure_Pa, xs)
+    _, y1 = _pr_bubble_log_residual(
+        flasher, root, pressure_Pa, xs, y_seed
+    )
+    residuals = _bubble_fugacity_residuals(
+        flasher, root, pressure_Pa, xs, y1, "PR", constants, None
+    )
+    if max(abs(value) for value in residuals) > 1e-7:
+        raise RuntimeError(
+            "PR bubble-point не прошёл проверку фугитивностей: "
+            "max|ln(fL/fV)|={:.3e}".format(
+                max(abs(value) for value in residuals)
+            )
+        )
+    return float(root), float(y1)
+
+
+def _find_pr_bubble_pressure(
+    flasher, state, temperature_K, x1, constants,
+):
+    """Find the continuous PR bubble-pressure root at fixed temperature."""
+    xs = [float(x1), 1.0 - float(x1)]
+    center = float(state.P)
+    lower = max(1.0, center/1000.0)
+    upper = min(1e9, center*1000.0)
+    log_lower, log_upper = math.log(lower), math.log(upper)
+
+    def evaluate(log_P):
+        P = math.exp(float(log_P))
+        seed = _wilson_vapor_guess(constants, temperature_K, P, xs)
+        return _pr_bubble_log_residual(
+            flasher, temperature_K, P, xs, seed
+        )[0]
+
+    samples = []
+    for index in range(65):
+        log_P = log_lower + (log_upper - log_lower)*index/64.0
+        try:
+            samples.append((log_P, evaluate(log_P)))
+        except Exception:
+            continue
+
+    brackets = []
+    for left, right in zip(samples, samples[1:]):
+        if left[1] == 0.0:
+            brackets.append((left[0], left[0]))
+        elif left[1]*right[1] < 0.0:
+            brackets.append((left[0], right[0]))
+    if not brackets:
+        raise RuntimeError(
+            "Не найден интервал корня PR bubble-point по давлению "
+            "в диапазоне [{:.3g}, {:.3g}] Pa".format(lower, upper)
+        )
+
+    log_center = math.log(center)
+    lo, hi = min(
+        brackets, key=lambda pair: abs(0.5*(pair[0] + pair[1]) - log_center)
+    )
+    log_root = (
+        lo if lo == hi
+        else brentq(evaluate, lo, hi, xtol=1e-12, rtol=1e-12, maxiter=150)
+    )
+    root = math.exp(log_root)
+    y_seed = _wilson_vapor_guess(constants, temperature_K, root, xs)
+    _, y1 = _pr_bubble_log_residual(
+        flasher, temperature_K, root, xs, y_seed
+    )
+    residuals = _bubble_fugacity_residuals(
+        flasher, temperature_K, root, xs, y1, "PR", constants, None
+    )
+    if max(abs(value) for value in residuals) > 1e-7:
+        raise RuntimeError(
+            "PR bubble-point не прошёл проверку фугитивностей: "
+            "max|ln(fL/fV)|={:.3e}".format(
+                max(abs(value) for value in residuals)
+            )
+        )
+    return float(root), float(y1)
+
+
 def _refine_bubble_temperature(
     flasher, state, pressure_Pa, x1, model, constants, properties,
     vapor_guess=None,
@@ -617,6 +797,10 @@ def _bubble_temperature_from_guess(
         P=float(pressure_Pa),
         gas=SimpleNamespace(zs=[float(vapor_guess), 1.0 - float(vapor_guess)]),
     )
+    if model == "PR":
+        return _find_pr_bubble_temperature(
+            flasher, state_guess, pressure_Pa, x1, constants
+        )
     return _refine_bubble_temperature(
         flasher, state_guess, pressure_Pa, x1, model, constants, properties,
         vapor_guess=vapor_guess,
@@ -639,6 +823,10 @@ def _bubble_pressure_from_guess(
         P=float(pressure_guess),
         gas=SimpleNamespace(zs=[float(vapor_guess), 1.0 - float(vapor_guess)]),
     )
+    if model == "PR":
+        return _find_pr_bubble_pressure(
+            flasher, state_guess, temperature_K, x1, constants
+        )
     return _refine_bubble_pressure(
         flasher, state_guess, temperature_K, x1, model, constants, properties,
         vapor_guess=vapor_guess,
