@@ -342,10 +342,36 @@ def _create_flasher(
     )
 
 
-def _bubble_fugacity_residuals(flasher, T, P, xs, y1):
+def _bubble_fugacity_residuals(
+    flasher, T, P, xs, y1, model, constants, properties
+):
     """Логарифмические невязки равенства фугитивностей двух компонентов."""
     ys = [float(y1), 1.0 - float(y1)]
-    liquid = flasher.liquid.to(T=float(T), P=float(P), zs=xs)
+    if model == "UNIFAC_PR":
+        # GibbsExcessLiquid.to() в используемой версии thermo может обращаться
+        # к неинициализированному const_phase/sln при изменении T или состава.
+        # Пересоздаём UNIFAC и жидкую фазу для каждой пробной точки явно.
+        GE = UNIFAC.from_subgroups(
+            chemgroups=constants.UNIFAC_Dortmund_groups,
+            version=1,
+            T=float(T),
+            xs=xs,
+            interaction_data=DOUFIP2016,
+            subgroups=DOUFSG,
+        )
+        liquid = GibbsExcessLiquid(
+            VaporPressures=properties.VaporPressures,
+            HeatCapacityGases=properties.HeatCapacityGases,
+            VolumeLiquids=properties.VolumeLiquids,
+            GibbsExcessModel=GE,
+            equilibrium_basis="Psat",
+            caloric_basis="Psat",
+            T=float(T),
+            P=float(P),
+            zs=xs,
+        )
+    else:
+        liquid = flasher.liquid.to(T=float(T), P=float(P), zs=xs)
     gas = flasher.gas.to(T=float(T), P=float(P), zs=ys)
     liquid_f = [float(value) for value in liquid.fugacities()]
     vapor_f = [float(value) for value in gas.fugacities()]
@@ -364,7 +390,9 @@ def _bubble_fugacity_residuals(flasher, T, P, xs, y1):
     return residuals
 
 
-def _refine_bubble_temperature(flasher, state, pressure_Pa, x1):
+def _refine_bubble_temperature(
+    flasher, state, pressure_Pa, x1, model, constants, properties
+):
     """
     Уточняет T и y при заданных P и x из двух уравнений f_i^L=f_i^V.
 
@@ -383,7 +411,7 @@ def _refine_bubble_temperature(flasher, state, pressure_Pa, x1):
     def residuals(variables):
         T, y1 = variables
         return _bubble_fugacity_residuals(
-            flasher, T, pressure_Pa, xs, y1
+            flasher, T, pressure_Pa, xs, y1, model, constants, properties
         )
 
     solution = least_squares(
@@ -408,7 +436,9 @@ def _refine_bubble_temperature(flasher, state, pressure_Pa, x1):
     return float(solution.x[0]), float(solution.x[1])
 
 
-def _refine_bubble_pressure(flasher, state, temperature_K, x1):
+def _refine_bubble_pressure(
+    flasher, state, temperature_K, x1, model, constants, properties
+):
     """
     Уточняет P и y при заданных T и x из двух уравнений f_i^L=f_i^V.
     Давление оптимизируется в логарифмической шкале для положительности.
@@ -425,7 +455,7 @@ def _refine_bubble_pressure(flasher, state, temperature_K, x1):
         log_P, y1 = variables
         P = math.exp(float(log_P))
         return _bubble_fugacity_residuals(
-            flasher, temperature_K, P, xs, y1
+            flasher, temperature_K, P, xs, y1, model, constants, properties
         )
 
     solution = least_squares(
@@ -482,7 +512,9 @@ def _bubble_temperature(
     if any(not math.isfinite(float(value)) for value in (state.T, state.P)):
         raise RuntimeError("FlashVL вернул неконечные T или P")
 
-    return _refine_bubble_temperature(flasher, state, pressure_Pa, x1)
+    return _refine_bubble_temperature(
+        flasher, state, pressure_Pa, x1, model, constants, properties
+    )
 
 
 def _bubble_pressure(
@@ -516,7 +548,9 @@ def _bubble_pressure(
     if any(not math.isfinite(float(value)) for value in (state.T, state.P)):
         raise RuntimeError("FlashVL вернул неконечные T или P")
 
-    return _refine_bubble_pressure(flasher, state, temperature_K, x1)
+    return _refine_bubble_pressure(
+        flasher, state, temperature_K, x1, model, constants, properties
+    )
 
 def _detect_azeotrope(xs, ys, values, evaluate=None):
     """
