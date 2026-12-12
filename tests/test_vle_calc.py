@@ -414,18 +414,20 @@ class TestTemporaryPRKijDiagnostic(unittest.TestCase):
 
 
 class TestTemporaryPRKijFitDiagnostic(unittest.TestCase):
-    def test_print_ethanol_water_fit_candidates(self):
-        print("\\nPR ETHANOL-WATER EXPERIMENTAL KIJ FIT")
-        for kij in (-0.11, -0.105, -0.10, -0.095, -0.09):
-            stats = compare_with_experiment(
-                "ETHANOL_WATER", "PR", kij=kij, max_points=20
+    def test_print_ethanol_water_full_dataset_fit(self):
+        stats = compare_with_experiment(
+            "ETHANOL_WATER", "PR", kij=-0.095, max_points=None
+        )
+        print(
+            "\\nFULL DATASET kij=-0.095: n={}, MAD(T)={}, MAD(y)={}, "
+            "max|dT|={}, max|dy|={}".format(
+                stats["point_count"],
+                stats["temperature_mad_K"],
+                stats["y1_mad"],
+                stats["temperature_max_error_K"],
+                stats["y1_max_error"],
             )
-            print(
-                "kij={:+.3f}: n={}, MAD(T)={}, MAD(y)={}".format(
-                    kij, stats["point_count"],
-                    stats["temperature_mad_K"], stats["y1_mad"]
-                )
-            )
+        )
 
 
 class TestFullDiagramMatrix(unittest.TestCase):
