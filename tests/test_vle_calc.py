@@ -11,6 +11,10 @@ from vle_calc import (
     calculate_txy,
     calculate_pxy,
     _detect_azeotrope,
+    ChemicalConstantsPackage,
+    _create_flasher,
+    _find_pr_bubble_temperature,
+    _find_pr_bubble_pressure,
 )
 
 class TestVLECalculation(unittest.TestCase):
@@ -369,6 +373,42 @@ class TestBubblePointBranchContinuity(unittest.TestCase):
             0.5,
             "P-x-y: скачок состава пара у чистого второго компонента",
         )
+
+
+class TestTemporaryPRKijDiagnostic(unittest.TestCase):
+    def test_print_kij_sweep_at_first_interior_composition(self):
+        from types import SimpleNamespace
+        constants, properties = ChemicalConstantsPackage.from_IDs(
+            ["ethanol", "water"]
+        )
+        x1 = 0.02
+        print("\\nPR KIJ SWEEP x1=0.02")
+        for kij in (-0.20, -0.10, -0.05, 0.0, 0.05, 0.10, 0.20):
+            t_fl = _create_flasher(
+                constants, properties, "PR", 374.5, 101325.0,
+                [x1, 1.0 - x1], kij=kij,
+            )
+            try:
+                T, y = _find_pr_bubble_temperature(
+                    t_fl, SimpleNamespace(T=374.5), 101325.0,
+                    x1, constants,
+                )
+                t_result = "T={:.4f}, y={:.6f}".format(T, y)
+            except Exception as error:
+                t_result = "ERROR {}".format(error)
+            p_fl = _create_flasher(
+                constants, properties, "PR", 325.0, 12066.2,
+                [x1, 1.0 - x1], kij=kij,
+            )
+            try:
+                P, y = _find_pr_bubble_pressure(
+                    p_fl, SimpleNamespace(P=12066.2), 325.0,
+                    x1, constants,
+                )
+                p_result = "P={:.4f}, y={:.6f}".format(P, y)
+            except Exception as error:
+                p_result = "ERROR {}".format(error)
+            print("kij={:+.3f}: {} | {}".format(kij, t_result, p_result))
 
 
 class TestFullDiagramMatrix(unittest.TestCase):
