@@ -303,7 +303,7 @@ class TestAzeotropeRefinement(unittest.TestCase):
         ys = [0.0, 0.40, 0.60, 0.70, 1.0]
 
         def evaluate(x):
-            return 300.0 + x, x + (0.60 - x)
+            return 300.0 + x, 0.60
 
         result = _detect_azeotrope(
             xs,
