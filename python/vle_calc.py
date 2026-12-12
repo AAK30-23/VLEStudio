@@ -243,6 +243,23 @@ MIXTURES = {
 # Коды поддерживаемых термодинамических моделей
 MODELS = ("PR", "UNIFAC_PR")
 
+# PR requires a binary interaction parameter for strongly polar mixtures.
+# ETHANOL_WATER was calibrated against the bundled 43-point VLE dataset.
+# Passing kij=0.0 explicitly still selects the unadjusted PR model.
+DEFAULT_KIJ = {
+    "ETHANOL_WATER": -0.095,
+    "ACETONE_CHLOROFORM": 0.0,
+}
+
+
+def _resolve_kij(mixture, model, kij):
+    if kij is None:
+        value = DEFAULT_KIJ[mixture] if model == "PR" else 0.0
+    else:
+        value = kij
+    _validate_number(value, "kij", positive=False)
+    return float(value)
+
 
 def _validate_mixture_and_model(mixture, model):
     """Проверяет коды смеси и модели, возвращает компоненты смеси."""
@@ -938,7 +955,7 @@ def calculate_txy(
     n_points=51,
     mixture="ETHANOL_WATER",
     model="PR",
-    kij=0.0,
+    kij=None,
 ):
     """
     Расчёт диаграммы T–x–y при заданном давлении.
@@ -977,6 +994,7 @@ def calculate_txy(
         raise ValueError("Количество точек должно быть не меньше 2")
 
     components = _validate_mixture_and_model(mixture, model)
+    kij = _resolve_kij(mixture, model, kij)
 
     constants, properties = ChemicalConstantsPackage.from_IDs(
         list(components)
@@ -1052,6 +1070,7 @@ def calculate_txy(
         "temperature_K": temperatures,
         "x1": xs,
         "y1": ys,
+        "kij": kij,
         "azeotrope": (
             {
                 "temperature_K": azeotrope[0],
@@ -1070,7 +1089,7 @@ def calculate_pxy(
     n_points=51,
     mixture="ETHANOL_WATER",
     model="PR",
-    kij=0.0,
+    kij=None,
 ):
     """
     Расчёт диаграммы P–x–y при заданной температуре.
@@ -1109,6 +1128,7 @@ def calculate_pxy(
         raise ValueError("Количество точек должно быть не меньше 2")
 
     components = _validate_mixture_and_model(mixture, model)
+    kij = _resolve_kij(mixture, model, kij)
 
     constants, properties = ChemicalConstantsPackage.from_IDs(
         list(components)
@@ -1180,6 +1200,7 @@ def calculate_pxy(
         "pressure_Pa": pressures,
         "x1": xs,
         "y1": ys,
+        "kij": kij,
         "azeotrope": (
             {
                 "pressure_Pa": azeotrope[0],
