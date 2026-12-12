@@ -384,7 +384,9 @@ def _validate_bubble_state(state, x1, tolerance=1e-5):
     if abs(liquid_zs[0] - x1) > tolerance:
         raise RuntimeError(
             "Состав жидкой фазы не соответствует заданному x1: "
-            "{:.8f} вместо {:.8f}".format(liquid_zs[0], x1)
+            "{:.8f} вместо {:.8f}; VF={:.8g}, overall_zs={}".format(
+                liquid_zs[0], x1, float(state.VF), list(state.zs)
+            )
         )
 
     if not math.isfinite(float(state.T)) or not math.isfinite(float(state.P)):
@@ -545,76 +547,6 @@ def _temperature_guess(properties):
         return 350.0
 
     return float(sum(boiling_points) / len(boiling_points))
-
-
-def _detect_azeotrope(xs, ys, values, evaluate=None):
-    """
-    Ищет азеотропную точку по изменению знака разности y1 - x1.
-
-    xs, ys — составы жидкости и пара, values — температуры или давления.
-    evaluate(x) необязательно выполняет расчёт равновесия при заданном
-    составе жидкости и возвращает (температура или давление, y1);
-    используется только для проверки крайних интервалов.
-
-    Возвращает (значение, x1) или None, если азеотроп не найден.
-    """
-    points = [
-        [x, y - x, value]
-        for x, y, value in zip(xs, ys, values)
-    ]
-
-    # На границах составов y1 = x1, но азеотропом чистые компоненты
-    # не являются. Проверяем середину крайних интервалов, чтобы
-    # не пропустить азеотроп вблизи чистого компонента.
-    if evaluate is not None and len(points) >= 3:
-        probes = [
-            0.5 * (points[0][0] + points[1][0]),
-            0.5 * (points[-1][0] + points[-2][0]),
-        ]
-
-        for x_probe in probes:
-            try:
-                value, y_probe = evaluate(x_probe)
-            except Exception:
-                continue
-
-            points.append([x_probe, y_probe - x_probe, value])
-
-        points.sort(key=lambda point: point[0])
-
-    # В чистых компонентах азеотропа нет, а разность y1 - x1 там равна
-    # нулю лишь приближённо. Обнуляем её, чтобы не получить ложное
-    # пересечение у самой границы состава.
-    points[0][1] = 0.0
-    points[-1][1] = 0.0
-
-    best = None
-
-    for left, right in zip(points, points[1:]):
-        x_left, difference_left, value_left = left
-        x_right, difference_right, value_right = right
-
-        if difference_left * difference_right >= 0.0:
-            continue
-
-        fraction = difference_left / (
-            difference_left - difference_right
-        )
-
-        x_az = x_left + fraction * (x_right - x_left)
-        value_az = value_left + fraction * (value_right - value_left)
-
-        # Из нескольких пересечений выбираем наиболее плавное:
-        # у азеотропа кривые подходят к диагонали почти касаясь.
-        scale = abs(difference_left) + abs(difference_right)
-
-        if best is None or scale < best[0]:
-            best = (scale, value_az, x_az)
-
-    if best is None:
-        return None
-
-    return best[1], best[2]
 
 
 def calculate_txy(
