@@ -6,17 +6,11 @@ from pathlib import Path
 PROJECT_DIR = Path(__file__).resolve().parents[1]
 sys.path.insert(0, str(PROJECT_DIR / "python"))
 
-from vle_analysis import compare_with_experiment
-
 from vle_calc import (
     calculate_pr,
     calculate_txy,
     calculate_pxy,
     _detect_azeotrope,
-    ChemicalConstantsPackage,
-    _create_flasher,
-    _find_pr_bubble_temperature,
-    _find_pr_bubble_pressure,
 )
 
 class TestVLECalculation(unittest.TestCase):
@@ -344,10 +338,19 @@ class TestBubblePointBranchContinuity(unittest.TestCase):
             mixture="ETHANOL_WATER",
             model="PR",
         )
+        self.assertAlmostEqual(result["kij"], -0.095, places=8)
         self.assertLess(
             abs(result["temperature_K"][1] - result["temperature_K"][0]),
             20.0,
             "T-x-y: скачок температуры между x1=0 и первой внутренней точкой",
+        )
+        temperature_steps = [
+            abs(b - a)
+            for a, b in zip(result["temperature_K"], result["temperature_K"][1:])
+        ]
+        self.assertLess(
+            max(temperature_steps), 5.0,
+            "T-x-y: обнаружен скачок внутри расчётной кривой",
         )
         self.assertLess(
             abs(result["y1"][1] - result["y1"][0]),
@@ -364,11 +367,20 @@ class TestBubblePointBranchContinuity(unittest.TestCase):
             mixture="ETHANOL_WATER",
             model="PR",
         )
+        self.assertAlmostEqual(result["kij"], -0.095, places=8)
         self.assertLess(
             result["pressure_Pa"][1],
             2.5 * result["pressure_Pa"][0],
             "P-x-y: давление первой внутренней точки несовместимо "
             "с давлением насыщения чистой воды",
+        )
+        pressure_ratios = [
+            max(a, b) / min(a, b)
+            for a, b in zip(result["pressure_Pa"], result["pressure_Pa"][1:])
+        ]
+        self.assertLess(
+            max(pressure_ratios), 2.5,
+            "P-x-y: обнаружен скачок давления внутри расчётной кривой",
         )
         self.assertLess(
             abs(result["y1"][1] - result["y1"][0]),
@@ -377,57 +389,34 @@ class TestBubblePointBranchContinuity(unittest.TestCase):
         )
 
 
-class TestTemporaryPRKijDiagnostic(unittest.TestCase):
-    def test_print_kij_sweep_at_first_interior_composition(self):
-        from types import SimpleNamespace
-        constants, properties = ChemicalConstantsPackage.from_IDs(
-            ["ethanol", "water"]
+    def test_acetone_chloroform_pr_curves_are_continuous(self):
+        t_result = calculate_txy(
+            temperature_min_K=250.0,
+            temperature_max_K=400.0,
+            pressure_Pa=101325.0,
+            n_points=51,
+            mixture="ACETONE_CHLOROFORM",
+            model="PR",
         )
-        x1 = 0.02
-        print("\\nPR KIJ SWEEP x1=0.02")
-        for kij in (-0.20, -0.10, -0.05, 0.0, 0.05, 0.10, 0.20):
-            t_fl = _create_flasher(
-                constants, properties, "PR", 374.5, 101325.0,
-                [x1, 1.0 - x1], kij=kij,
-            )
-            try:
-                T, y = _find_pr_bubble_temperature(
-                    t_fl, SimpleNamespace(T=374.5), 101325.0,
-                    x1, constants,
-                )
-                t_result = "T={:.4f}, y={:.6f}".format(T, y)
-            except Exception as error:
-                t_result = "ERROR {}".format(error)
-            p_fl = _create_flasher(
-                constants, properties, "PR", 325.0, 12066.2,
-                [x1, 1.0 - x1], kij=kij,
-            )
-            try:
-                P, y = _find_pr_bubble_pressure(
-                    p_fl, SimpleNamespace(P=12066.2), 325.0,
-                    x1, constants,
-                )
-                p_result = "P={:.4f}, y={:.6f}".format(P, y)
-            except Exception as error:
-                p_result = "ERROR {}".format(error)
-            print("kij={:+.3f}: {} | {}".format(kij, t_result, p_result))
+        t_steps = [
+            abs(b - a)
+            for a, b in zip(t_result["temperature_K"], t_result["temperature_K"][1:])
+        ]
+        self.assertLess(max(t_steps), 5.0)
 
-
-class TestTemporaryPRKijFitDiagnostic(unittest.TestCase):
-    def test_print_ethanol_water_full_dataset_fit(self):
-        stats = compare_with_experiment(
-            "ETHANOL_WATER", "PR", kij=-0.095, max_points=None
+        p_result = calculate_pxy(
+            temperature_K=335.0,
+            pressure_min_Pa=1000.0,
+            pressure_max_Pa=1000000.0,
+            n_points=51,
+            mixture="ACETONE_CHLOROFORM",
+            model="PR",
         )
-        print(
-            "\\nFULL DATASET kij=-0.095: n={}, MAD(T)={}, MAD(y)={}, "
-            "max|dT|={}, max|dy|={}".format(
-                stats["point_count"],
-                stats["temperature_mad_K"],
-                stats["y1_mad"],
-                stats["temperature_max_error_K"],
-                stats["y1_max_error"],
-            )
-        )
+        p_ratios = [
+            max(a, b) / min(a, b)
+            for a, b in zip(p_result["pressure_Pa"], p_result["pressure_Pa"][1:])
+        ]
+        self.assertLess(max(p_ratios), 2.5)
 
 
 class TestFullDiagramMatrix(unittest.TestCase):
