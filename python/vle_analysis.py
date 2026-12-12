@@ -231,14 +231,14 @@ def fit_binary_interaction_parameter(
     fitted = compare_with_experiment(
         mixture,
         model,
-        kij=float(result.x),
+        kij=float(result.x[0]),
         max_points=max_points,
     )
 
     return {
         "mixture": mixture,
         "model": model,
-        "kij": float(result.x),
+        "kij": float(result.x[0]),
         "point_count": fitted["point_count"],
         "initial_temperature_mad_K": initial["temperature_mad_K"],
         "fitted_temperature_mad_K": fitted["temperature_mad_K"],
