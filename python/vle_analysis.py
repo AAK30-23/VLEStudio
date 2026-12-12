@@ -3,7 +3,9 @@
 и оценка точности моделей.
 """
 
-from scipy.optimize import minimize_scalar
+from functools import partial
+
+from scipy.optimize import differential_evolution
 
 from experimental_data import get_experimental_data
 from vle_calc import (
@@ -153,6 +155,22 @@ def evaluate_models(mixture, max_points=None):
     }
 
 
+def _kij_objective_worker(kij, mixture, model, max_points):
+    """Целевая функция для параллельного поиска k_ij."""
+    try:
+        stats = compare_with_experiment(
+            mixture,
+            model,
+            kij=float(kij),
+            max_points=max_points,
+        )
+    except Exception:
+        return 1e6
+
+    value = stats["temperature_mad_K"]
+    return float(value) if value is not None else 1e6
+
+
 def fit_binary_interaction_parameter(
     mixture,
     model="PR",
@@ -173,24 +191,32 @@ def fit_binary_interaction_parameter(
     if model not in MODELS:
         raise ValueError("Неизвестная модель: {!r}".format(model))
 
-    def objective(kij):
-        stats = compare_with_experiment(
-            mixture,
-            model,
-            kij=kij,
-            max_points=max_points,
-        )
+    if lower_bound >= upper_bound:
+        raise ValueError("Нижняя граница k_ij должна быть меньше верхней")
 
-        if stats["temperature_mad_K"] is None:
-            return 1e6
-
-        return stats["temperature_mad_K"]
-
-    result = minimize_scalar(
+    # Differential Evolution использует несколько независимых кандидатов
+    # на каждой итерации. workers=-1 распределяет вычисление невязок
+    # по доступным ядрам CPU; deferred updating требуется SciPy для
+    # воспроизводимого параллельного режима.
+    objective = partial(
+        _kij_objective_worker,
+        mixture=mixture,
+        model=model,
+        max_points=max_points,
+    )
+    result = differential_evolution(
         objective,
-        bounds=(lower_bound, upper_bound),
-        method="bounded",
-        options={"xatol": 1e-3},
+        bounds=[(lower_bound, upper_bound)],
+        strategy="best1bin",
+        maxiter=8,
+        popsize=6,
+        tol=1e-3,
+        mutation=(0.5, 1.0),
+        recombination=0.7,
+        seed=42,
+        workers=-1,
+        updating="deferred",
+        polish=True,
     )
 
     initial = compare_with_experiment(
