@@ -677,19 +677,24 @@ def calculate_txy(
         # удерживать одну и ту же физическую ветвь решения.
         current_guess = temperature
 
+    def evaluate_azeotrope_temperature(x):
+        # Начальное приближение берём между соседними уже рассчитанными
+        # температурами, а не с последнего конца диаграммы.
+        right = next(i for i, value in enumerate(xs) if value >= x)
+        left = max(0, right - 1)
+        if xs[right] == xs[left]:
+            guess = temperatures[left]
+        else:
+            fraction = (x - xs[left]) / (xs[right] - xs[left])
+            guess = temperatures[left] + fraction * (
+                temperatures[right] - temperatures[left]
+            )
+        return _bubble_temperature(
+            constants, properties, model, pressure_Pa, x, guess, kij=kij
+        )
+
     azeotrope = _detect_azeotrope(
-        xs,
-        ys,
-        temperatures,
-        lambda x: _bubble_temperature(
-            constants,
-            properties,
-            model,
-            pressure_Pa,
-            x,
-            current_guess,
-            kij=kij,
-        ),
+        xs, ys, temperatures, evaluate_azeotrope_temperature
     )
 
     return {
@@ -785,19 +790,28 @@ def calculate_pxy(
         ys.append(float(y1))
         current_pressure_guess = pressure
 
-    azeotrope = _detect_azeotrope(
-        xs,
-        ys,
-        pressures,
-        lambda x: _bubble_pressure(
+    def evaluate_azeotrope_pressure(x):
+        right = next(i for i, value in enumerate(xs) if value >= x)
+        left = max(0, right - 1)
+        if xs[right] == xs[left]:
+            guess = pressures[left]
+        else:
+            fraction = (x - xs[left]) / (xs[right] - xs[left])
+            guess = pressures[left] + fraction * (
+                pressures[right] - pressures[left]
+            )
+        return _bubble_pressure(
             constants,
             properties,
             model,
             temperature_K,
             x,
-            pressure_guess=current_pressure_guess,
+            pressure_guess=guess,
             kij=kij,
-        ),
+        )
+
+    azeotrope = _detect_azeotrope(
+        xs, ys, pressures, evaluate_azeotrope_pressure
     )
 
     return {
