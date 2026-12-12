@@ -1216,7 +1216,7 @@ def calculate_point(
     x1=0.5,
     mixture="ETHANOL_WATER",
     model="PR",
-    kij=0.0,
+    kij=None,
 ):
     """
     Расчёт равновесия в одной точке для выбранной смеси и модели.
@@ -1237,6 +1237,7 @@ def calculate_point(
         raise ValueError("Мольная доля должна быть между 0 и 1")
 
     components = _validate_mixture_and_model(mixture, model)
+    kij = _resolve_kij(mixture, model, kij)
 
     constants, properties = ChemicalConstantsPackage.from_IDs(
         list(components)
@@ -1282,7 +1283,7 @@ def calculate_azeotrope(
     mixture="ETHANOL_WATER",
     model="PR",
     n_points=101,
-    kij=0.0,
+    kij=None,
 ):
     """
     Определяет азеотропную точку при заданном давлении.
