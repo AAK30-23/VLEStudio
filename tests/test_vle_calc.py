@@ -122,7 +122,7 @@ class TestTxyCalculation(unittest.TestCase):
     def test_azeotrope_is_found_for_ethanol_water(self):
         azeotrope = self.result["azeotrope"]
 
-        self.assertIsNotNone(azeotrope)
+        self.assertIsNotNone(azeotrope, msg=repr(list(zip(self.result["x1"], self.result["y1"]))))
         self.assertAlmostEqual(azeotrope["x1"], 0.91, delta=0.03)
         self.assertAlmostEqual(
             azeotrope["temperature_K"],
@@ -287,7 +287,7 @@ class TestAcetoneChloroform(unittest.TestCase):
     def test_azeotrope_is_found(self):
         azeotrope = self.result["azeotrope"]
 
-        self.assertIsNotNone(azeotrope)
+        self.assertIsNotNone(azeotrope, msg=repr(list(zip(self.result["x1"], self.result["y1"]))))
         self.assertAlmostEqual(azeotrope["x1"], 0.36, delta=0.03)
         self.assertAlmostEqual(
             azeotrope["temperature_K"],
