@@ -2373,28 +2373,9 @@ liquid = liquidObj.cast<py::list>();
                             "Мольная доля "
                             + firstComponentName(selectedMixture);
 
-                        // Подбираем диапазон оси под расчётные данные,
-                        // чтобы кривые не терялись на широком интервале.
-                        double dataMin = lastDiagram.values.first();
-                        double dataMax = dataMin;
-
-                        for (double value : lastDiagram.values) {
-                            dataMin = std::min(dataMin, value);
-                            dataMax = std::max(dataMax, value);
-                        }
-
-                        const double dataSpan = dataMax - dataMin;
-                        const double padding = dataSpan > 0.0
-                            ? dataSpan * 0.05
-                            : (selectedMode == "TXY" ? 1.0 : 1000.0);
-
+                        // Используем диапазон, заданный пользователем.
+                        // Не перезаписываем введённые границы автоматически.
                         if (selectedMode == "TXY") {
-                            QSignalBlocker minBlocker(temperatureMin);
-                            QSignalBlocker maxBlocker(temperatureMax);
-
-                            temperatureMin->setValue(dataMin - padding);
-                            temperatureMax->setValue(dataMax + padding);
-
                             diagramWidget->setAxisLabels(
                                 firstComponentAxis,
                                 "Температура, K",
@@ -2402,12 +2383,6 @@ liquid = liquidObj.cast<py::list>();
                                 temperatureMax->value()
                             );
                         } else {
-                            QSignalBlocker minBlocker(pressureMin);
-                            QSignalBlocker maxBlocker(pressureMax);
-
-                            pressureMin->setValue(dataMin - padding);
-                            pressureMax->setValue(dataMax + padding);
-
                             diagramWidget->setAxisLabels(
                                 firstComponentAxis,
                                 "Давление, Pa",
