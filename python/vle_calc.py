@@ -268,6 +268,9 @@ def _validate_number(value, name, positive=True):
     if not isinstance(value, (int, float)) or isinstance(value, bool):
         raise ValueError("{} должно быть числом".format(name))
 
+    if not math.isfinite(float(value)):
+        raise ValueError("{} должно быть конечным числом".format(name))
+
     if positive and value <= 0.0:
         raise ValueError("{} должно быть положительным".format(name))
 
