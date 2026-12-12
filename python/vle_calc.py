@@ -300,10 +300,16 @@ def _create_flasher(
         "kijs": [[0.0, kij], [kij, 0.0]],
     }
 
+    # Initialize EOS phases at the requested state rather than relying on
+    # generic defaults. These objects are reused by Phase.to() in the
+    # fugacity calculations for every bubble-point candidate.
     gas = CEOSGas(
         PRMIX,
         eos_kwargs=eos_kwargs,
         HeatCapacityGases=properties.HeatCapacityGases,
+        T=float(temperature),
+        P=float(pressure),
+        zs=list(zs),
     )
 
     if model == "PR":
@@ -311,6 +317,9 @@ def _create_flasher(
             PRMIX,
             eos_kwargs=eos_kwargs,
             HeatCapacityGases=properties.HeatCapacityGases,
+            T=float(temperature),
+            P=float(pressure),
+            zs=list(zs),
         )
     else:
         GE = UNIFAC.from_subgroups(
