@@ -1,3 +1,5 @@
+import math
+
 from scipy.optimize import brentq
 
 from thermo import GibbsExcessLiquid
