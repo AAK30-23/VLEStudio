@@ -1070,7 +1070,6 @@ def calculate_txy(
         "temperature_K": temperatures,
         "x1": xs,
         "y1": ys,
-        "kij": kij,
         "azeotrope": (
             {
                 "temperature_K": azeotrope[0],
