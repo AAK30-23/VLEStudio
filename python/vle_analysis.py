@@ -6,7 +6,7 @@
 from functools import partial
 import os
 
-from scipy.optimize import differential_evolution
+from scipy.optimize import differential_evolution, minimize_scalar
 
 from experimental_data import get_experimental_data
 from vle_calc import (
@@ -206,13 +206,13 @@ def fit_binary_interaction_parameter(
         max_points=max_points,
     )
     worker_count = max(2, min(4, os.cpu_count() or 2))
-    result = differential_evolution(
+    global_result = differential_evolution(
         objective,
         bounds=[(lower_bound, upper_bound)],
         strategy="best1bin",
-        maxiter=8,
-        popsize=6,
-        tol=1e-3,
+        maxiter=20,
+        popsize=10,
+        tol=1e-4,
         mutation=(0.5, 1.0),
         recombination=0.7,
         seed=42,
@@ -220,6 +220,21 @@ def fit_binary_interaction_parameter(
         updating="deferred",
         polish=True,
     )
+
+    # Дополнительное одномерное уточнение на полном интервале.
+    # Оно защищает от преждевременной сходимости глобального поиска
+    # на сложном рельефе невязки flash-расчётов.
+    local_result = minimize_scalar(
+        objective,
+        bounds=(lower_bound, upper_bound),
+        method="bounded",
+        options={"xatol": 1e-4},
+    )
+    candidates = [
+        float(global_result.x[0]),
+        float(local_result.x),
+    ]
+    best_kij = min(candidates, key=objective)
 
     initial = compare_with_experiment(
         mixture,
@@ -231,14 +246,14 @@ def fit_binary_interaction_parameter(
     fitted = compare_with_experiment(
         mixture,
         model,
-        kij=float(result.x[0]),
+        kij=best_kij,
         max_points=max_points,
     )
 
     return {
         "mixture": mixture,
         "model": model,
-        "kij": float(result.x[0]),
+        "kij": best_kij,
         "point_count": fitted["point_count"],
         "initial_temperature_mad_K": initial["temperature_mad_K"],
         "fitted_temperature_mad_K": fitted["temperature_mad_K"],
