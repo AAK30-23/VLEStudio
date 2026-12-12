@@ -552,6 +552,48 @@ def _bubble_pressure(
         flasher, state, temperature_K, x1, model, constants, properties
     )
 
+
+def _bubble_temperature_from_guess(
+    constants, properties, model, pressure_Pa, x1,
+    temperature_guess, vapor_guess, kij=0.0,
+):
+    """Уточняет bubble-point без повторного запуска FlashVL."""
+    from types import SimpleNamespace
+
+    zs = [float(x1), 1.0 - float(x1)]
+    flasher = _create_flasher(
+        constants, properties, model, temperature_guess, pressure_Pa, zs, kij=kij
+    )
+    state_guess = SimpleNamespace(
+        T=float(temperature_guess),
+        P=float(pressure_Pa),
+        gas=SimpleNamespace(zs=[float(vapor_guess), 1.0 - float(vapor_guess)]),
+    )
+    return _refine_bubble_temperature(
+        flasher, state_guess, pressure_Pa, x1, model, constants, properties
+    )
+
+
+def _bubble_pressure_from_guess(
+    constants, properties, model, temperature_K, x1,
+    pressure_guess, vapor_guess, kij=0.0,
+):
+    """Уточняет bubble-point без повторного запуска FlashVL."""
+    from types import SimpleNamespace
+
+    zs = [float(x1), 1.0 - float(x1)]
+    flasher = _create_flasher(
+        constants, properties, model, temperature_K, pressure_guess, zs, kij=kij
+    )
+    state_guess = SimpleNamespace(
+        T=float(temperature_K),
+        P=float(pressure_guess),
+        gas=SimpleNamespace(zs=[float(vapor_guess), 1.0 - float(vapor_guess)]),
+    )
+    return _refine_bubble_pressure(
+        flasher, state_guess, temperature_K, x1, model, constants, properties
+    )
+
 def _detect_azeotrope(xs, ys, values, evaluate=None):
     """
     Уточняет внутренние корни y1(x1)-x1=0 повторным flash-расчётом.
@@ -740,8 +782,10 @@ def calculate_txy(
             guess = temperatures[left] + fraction * (
                 temperatures[right] - temperatures[left]
             )
-        return _bubble_temperature(
-            constants, properties, model, pressure_Pa, x, guess, kij=kij
+        y_guess = ys[left] + fraction * (ys[right] - ys[left])
+        return _bubble_temperature_from_guess(
+            constants, properties, model, pressure_Pa, x,
+            guess, y_guess, kij=kij
         )
 
     azeotrope = _detect_azeotrope(
@@ -851,14 +895,10 @@ def calculate_pxy(
             guess = pressures[left] + fraction * (
                 pressures[right] - pressures[left]
             )
-        return _bubble_pressure(
-            constants,
-            properties,
-            model,
-            temperature_K,
-            x,
-            pressure_guess=guess,
-            kij=kij,
+        y_guess = ys[left] + fraction * (ys[right] - ys[left])
+        return _bubble_pressure_from_guess(
+            constants, properties, model, temperature_K, x,
+            pressure_guess=guess, vapor_guess=y_guess, kij=kij,
         )
 
     azeotrope = _detect_azeotrope(
