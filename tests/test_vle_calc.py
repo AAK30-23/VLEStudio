@@ -291,5 +291,57 @@ class TestAcetoneChloroform(unittest.TestCase):
         )
 
 
+class TestFullDiagramMatrix(unittest.TestCase):
+    """Smoke-тесты всех 8 комбинаций смеси, модели и типа диаграммы."""
+
+    def test_txy_for_every_mixture_and_model(self):
+        for mixture in ("ETHANOL_WATER", "ACETONE_CHLOROFORM"):
+            for model in ("PR", "UNIFAC_PR"):
+                with self.subTest(mixture=mixture, model=model):
+                    result = calculate_txy(
+                        temperature_min_K=300.0,
+                        temperature_max_K=450.0,
+                        pressure_Pa=101325.0,
+                        n_points=7,
+                        mixture=mixture,
+                        model=model,
+                    )
+                    self.assertGreaterEqual(len(result["x1"]), 2)
+                    self.assertEqual(len(result["x1"]), len(result["y1"]))
+                    self.assertEqual(
+                        len(result["x1"]),
+                        len(result["temperature_K"]),
+                    )
+                    for value in result["y1"]:
+                        self.assertGreaterEqual(value, 0.0)
+                        self.assertLessEqual(value, 1.0)
+
+    def test_pxy_for_every_mixture_and_model(self):
+        temperatures = {
+            "ETHANOL_WATER": 350.0,
+            "ACETONE_CHLOROFORM": 335.0,
+        }
+        for mixture, temperature in temperatures.items():
+            for model in ("PR", "UNIFAC_PR"):
+                with self.subTest(mixture=mixture, model=model):
+                    result = calculate_pxy(
+                        temperature_K=temperature,
+                        pressure_min_Pa=10000.0,
+                        pressure_max_Pa=1000000.0,
+                        n_points=7,
+                        mixture=mixture,
+                        model=model,
+                    )
+                    self.assertGreaterEqual(len(result["x1"]), 2)
+                    self.assertEqual(len(result["x1"]), len(result["y1"]))
+                    self.assertEqual(
+                        len(result["x1"]),
+                        len(result["pressure_Pa"]),
+                    )
+                    for value in result["y1"]:
+                        self.assertGreaterEqual(value, 0.0)
+                        self.assertLessEqual(value, 1.0)
+
+
 if __name__ == "__main__":
     unittest.main()
