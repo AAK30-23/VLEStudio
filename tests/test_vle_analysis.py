@@ -53,6 +53,18 @@ class TestPointCalculation(unittest.TestCase):
                                 1.0,
                             )
 
+    def test_point_calculation_uses_calibrated_default_kij(self):
+        arguments = dict(
+            T=351.0,
+            P=101325.0,
+            x1=0.5,
+            mixture="ETHANOL_WATER",
+            model="PR",
+        )
+        default_result = calculate_point(**arguments)
+        explicit_result = calculate_point(**arguments, kij=-0.095)
+        self.assertEqual(default_result, explicit_result)
+
     def test_invalid_arguments_are_rejected(self):
         with self.assertRaises(ValueError):
             calculate_point(x1=0.0)
