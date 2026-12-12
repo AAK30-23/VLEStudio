@@ -384,6 +384,9 @@ def _validate_bubble_state(state, x1, tolerance=1e-5):
             "{:.8f} вместо {:.8f}".format(liquid_zs[0], x1)
         )
 
+    if not math.isfinite(float(state.T)) or not math.isfinite(float(state.P)):
+        raise RuntimeError("FlashVL вернул неконечные T или P")
+
     liquid_f = [float(value) for value in state.liquid0.fugacities()]
     vapor_f = [float(value) for value in state.gas.fugacities()]
 
@@ -392,7 +395,8 @@ def _validate_bubble_state(state, x1, tolerance=1e-5):
         # условии; для присутствующих компонентов проверяем ln(fL/fV).
         if liquid_zs[index] <= tolerance and vapor_zs[index] <= tolerance:
             continue
-        if f_liquid <= 0.0 or f_vapor <= 0.0:
+        if (not math.isfinite(f_liquid) or not math.isfinite(f_vapor)
+                or f_liquid <= 0.0 or f_vapor <= 0.0):
             raise RuntimeError(
                 "Неположительная фугитивность компонента {}".format(index + 1)
             )
