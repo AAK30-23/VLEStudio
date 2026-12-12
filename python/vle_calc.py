@@ -413,7 +413,8 @@ def _wilson_vapor_guess(constants, temperature_K, pressure_Pa, xs):
 
 
 def _refine_bubble_temperature(
-    flasher, state, pressure_Pa, x1, model, constants, properties
+    flasher, state, pressure_Pa, x1, model, constants, properties,
+    vapor_guess=None,
 ):
     """
     Уточняет T и y при заданных P и x из двух уравнений f_i^L=f_i^V.
@@ -431,9 +432,16 @@ def _refine_bubble_temperature(
     # FlashVL may return a vapor root from a different branch. Wilson K-values
     # provide a composition-aware initial estimate; the fugacity equations below
     # still determine the final equilibrium state.
-    y_guess = _wilson_vapor_guess(
-        constants, state.T, pressure_Pa, xs
+    y_guess = (
+        float(vapor_guess) if vapor_guess is not None
+        else _wilson_vapor_guess(constants, state.T, pressure_Pa, xs)
     )
+    y_guess = min(max(y_guess, 1e-8), 1.0 - 1e-8)
+    # Local continuation trust region: do not allow the nonlinear solver to
+    # jump to a remote bubble-point root at the first interior composition.
+    temperature_radius = 35.0
+    temperature_lower = max(200.0, float(state.T) - temperature_radius)
+    temperature_upper = min(800.0, float(state.T) + temperature_radius)
 
     def residuals(variables):
         T, y1 = variables
@@ -444,7 +452,8 @@ def _refine_bubble_temperature(
     solution = least_squares(
         residuals,
         x0=[float(state.T), y_guess],
-        bounds=([200.0, 1e-12], [800.0, 1.0 - 1e-12]),
+        bounds=([temperature_lower, 1e-12],
+                [temperature_upper, 1.0 - 1e-12]),
         xtol=1e-12,
         ftol=1e-12,
         gtol=1e-12,
@@ -464,7 +473,8 @@ def _refine_bubble_temperature(
 
 
 def _refine_bubble_pressure(
-    flasher, state, temperature_K, x1, model, constants, properties
+    flasher, state, temperature_K, x1, model, constants, properties,
+    vapor_guess=None,
 ):
     """
     Уточняет P и y при заданных T и x из двух уравнений f_i^L=f_i^V.
@@ -478,9 +488,16 @@ def _refine_bubble_pressure(
 
     # Estimate vapor composition from component volatility rather than assuming
     # y1 ~= x1, which is especially poor near pure-component endpoints.
-    y_guess = _wilson_vapor_guess(
-        constants, temperature_K, state.P, xs
+    y_guess = (
+        float(vapor_guess) if vapor_guess is not None
+        else _wilson_vapor_guess(constants, temperature_K, state.P, xs)
     )
+    y_guess = min(max(y_guess, 1e-8), 1.0 - 1e-8)
+    # Continue the previous pressure branch locally instead of accepting a
+    # mathematically converged but disconnected pressure root.
+    pressure_center = float(state.P)
+    pressure_lower = max(1.0, pressure_center / 4.0)
+    pressure_upper = min(1e9, pressure_center * 4.0)
 
     def residuals(variables):
         log_P, y1 = variables
@@ -492,8 +509,8 @@ def _refine_bubble_pressure(
     solution = least_squares(
         residuals,
         x0=[math.log(float(state.P)), y_guess],
-        bounds=([math.log(1.0), 1e-12],
-                [math.log(1e9), 1.0 - 1e-12]),
+        bounds=([math.log(pressure_lower), 1e-12],
+                [math.log(pressure_upper), 1.0 - 1e-12]),
         xtol=1e-12,
         ftol=1e-12,
         gtol=1e-12,
@@ -601,7 +618,8 @@ def _bubble_temperature_from_guess(
         gas=SimpleNamespace(zs=[float(vapor_guess), 1.0 - float(vapor_guess)]),
     )
     return _refine_bubble_temperature(
-        flasher, state_guess, pressure_Pa, x1, model, constants, properties
+        flasher, state_guess, pressure_Pa, x1, model, constants, properties,
+        vapor_guess=vapor_guess,
     )
 
 
@@ -622,7 +640,8 @@ def _bubble_pressure_from_guess(
         gas=SimpleNamespace(zs=[float(vapor_guess), 1.0 - float(vapor_guess)]),
     )
     return _refine_bubble_pressure(
-        flasher, state_guess, temperature_K, x1, model, constants, properties
+        flasher, state_guess, temperature_K, x1, model, constants, properties,
+        vapor_guess=vapor_guess,
     )
 
 def _detect_azeotrope(xs, ys, values, evaluate=None):
