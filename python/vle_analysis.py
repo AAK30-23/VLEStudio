@@ -19,6 +19,7 @@ from vle_calc import (
     _bubble_temperature,
     _temperature_guess,
     calculate_txy,
+    _resolve_kij,
 )
 
 
@@ -43,7 +44,7 @@ def _select_points(points, max_points):
 def compare_with_experiment(
     mixture,
     model,
-    kij=0.0,
+    kij=None,
     max_points=None,
 ):
     """
@@ -65,6 +66,7 @@ def compare_with_experiment(
     if model not in MODELS:
         raise ValueError("Неизвестная модель: {!r}".format(model))
 
+    kij = _resolve_kij(mixture, model, kij)
     data = get_experimental_data(mixture)
     pressure = data["pressure_Pa"]
 
