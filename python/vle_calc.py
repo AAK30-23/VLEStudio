@@ -480,21 +480,15 @@ def _detect_azeotrope(xs, ys, values, evaluate=None):
 
     candidates = []
     for index in range(1, len(xs) - 1):
-        left_x = float(xs[index - 1])
-        right_x = float(xs[index])
-        left_d = float(ys[index - 1]) - left_x
-        right_d = float(ys[index]) - right_x
-
-        if abs(left_d) <= 1e-10 and 0.0 < left_x < 1.0:
-            candidates.append((left_x, left_x))
-        elif left_d * right_d < 0.0:
-            candidates.append((left_x, right_x))
-
-    # Последний внутренний узел тоже может совпасть с азеотропом.
-    if len(xs) >= 2:
-        x = float(xs[-2])
-        if 0.0 < x < 1.0 and abs(float(ys[-2]) - x) <= 1e-10:
+        x = float(xs[index])
+        difference = float(ys[index]) - x
+        if abs(difference) <= 1e-10:
             candidates.append((x, x))
+
+        next_x = float(xs[index + 1])
+        next_difference = float(ys[index + 1]) - next_x
+        if difference * next_difference < 0.0:
+            candidates.append((x, next_x))
 
     for left_x, right_x in candidates:
         try:
