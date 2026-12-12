@@ -427,6 +427,8 @@ def _pr_bubble_log_residual(
     T = float(temperature_K)
     P = float(pressure_Pa)
     liquid = flasher.liquid.to(T=T, P=P, zs=xs)
+    if liquid.phase != "l":
+        raise RuntimeError("Для PR не существует отдельного жидкого корня EOS")
     lnphis_l = [float(v) for v in liquid.lnphis()]
     y1 = min(max(float(vapor_guess), 1e-12), 1.0 - 1e-12)
 
@@ -434,6 +436,11 @@ def _pr_bubble_log_residual(
     for _ in range(250):
         ys = [y1, 1.0 - y1]
         gas = flasher.gas.to(T=T, P=P, zs=ys)
+        # CEOSGas.lnphis() falls back to the liquid root when no vapor root
+        # exists. Such a state is not a two-phase equilibrium and must never
+        # be accepted as a bubble-point candidate.
+        if gas.phase != "g":
+            raise RuntimeError("Для PR не существует отдельного парового корня EOS")
         lnphis_v = [float(v) for v in gas.lnphis()]
         log_terms = [
             math.log(float(xs[i])) + lnphis_l[i] - lnphis_v[i]
