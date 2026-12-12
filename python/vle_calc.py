@@ -756,6 +756,10 @@ def _bubble_temperature(
     if any(not math.isfinite(float(value)) for value in (state.T, state.P)):
         raise RuntimeError("FlashVL вернул неконечные T или P")
 
+    if model == "PR" and 1e-12 < x1 < 1.0 - 1e-12:
+        return _find_pr_bubble_temperature(
+            flasher, state, pressure_Pa, x1, constants
+        )
     return _refine_bubble_temperature(
         flasher, state, pressure_Pa, x1, model, constants, properties
     )
@@ -792,6 +796,10 @@ def _bubble_pressure(
     if any(not math.isfinite(float(value)) for value in (state.T, state.P)):
         raise RuntimeError("FlashVL вернул неконечные T или P")
 
+    if model == "PR" and 1e-12 < x1 < 1.0 - 1e-12:
+        return _find_pr_bubble_pressure(
+            flasher, state, temperature_K, x1, constants
+        )
     return _refine_bubble_pressure(
         flasher, state, temperature_K, x1, model, constants, properties
     )
