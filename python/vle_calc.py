@@ -726,18 +726,31 @@ def calculate_txy(
     xs = []
     ys = []
     current_guess = temperature_guess
+    current_y_guess = 0.0
+    previous_x = 0.0
 
-    for x1 in _composition_grid(n_points):
+    for point_index, x1 in enumerate(_composition_grid(n_points)):
         try:
-            temperature, y1 = _bubble_temperature(
-                constants,
-                properties,
-                model,
-                pressure_Pa,
-                x1,
-                current_guess,
-                kij=kij,
-            )
+            if point_index == 0:
+                # Чистый второй компонент задаёт физически правильную
+                # начальную точку (его температура насыщения).
+                temperature, y1 = _bubble_temperature(
+                    constants, properties, model, pressure_Pa, x1,
+                    current_guess, kij=kij,
+                )
+            else:
+                # Продолжаем предыдущую bubble-point ветвь напрямую.
+                # Повторный FlashVL на каждой сеточной точке способен
+                # перескочить на другую корневую ветвь для полярных смесей.
+                vapor_guess = (
+                    x1 if previous_x <= 1e-12
+                    else current_y_guess * x1 / previous_x
+                )
+                vapor_guess = min(max(vapor_guess, 1e-8), 1.0 - 1e-8)
+                temperature, y1 = _bubble_temperature_from_guess(
+                    constants, properties, model, pressure_Pa, x1,
+                    current_guess, vapor_guess, kij=kij,
+                )
         except Exception as error:
             raise RuntimeError(
                 "Диаграмма T–x–y не построена: недостоверная или "
@@ -747,9 +760,9 @@ def calculate_txy(
         temperatures.append(temperature)
         xs.append(float(x1))
         ys.append(float(y1))
-        # Продолжение по предыдущей успешной температуре помогает
-        # удерживать одну и ту же физическую ветвь решения.
         current_guess = temperature
+        current_y_guess = y1
+        previous_x = x1
 
     def evaluate_azeotrope_temperature(x):
         # Начальное приближение берём между соседними уже рассчитанными
@@ -843,18 +856,30 @@ def calculate_pxy(
     xs = []
     ys = []
     current_pressure_guess = 101325.0
+    current_y_guess = 0.0
+    previous_x = 0.0
 
-    for x1 in _composition_grid(n_points):
+    for point_index, x1 in enumerate(_composition_grid(n_points)):
         try:
-            pressure, y1 = _bubble_pressure(
-                constants,
-                properties,
-                model,
-                temperature_K,
-                x1,
-                pressure_guess=current_pressure_guess,
-                kij=kij,
-            )
+            if point_index == 0:
+                # Начальная точка — насыщение чистого второго компонента.
+                pressure, y1 = _bubble_pressure(
+                    constants, properties, model, temperature_K, x1,
+                    pressure_guess=current_pressure_guess, kij=kij,
+                )
+            else:
+                # Продолжаем ту же ветвь равновесия от предыдущего состава,
+                # не позволяя FlashVL выбирать несвязанный корень заново.
+                vapor_guess = (
+                    x1 if previous_x <= 1e-12
+                    else current_y_guess * x1 / previous_x
+                )
+                vapor_guess = min(max(vapor_guess, 1e-8), 1.0 - 1e-8)
+                pressure, y1 = _bubble_pressure_from_guess(
+                    constants, properties, model, temperature_K, x1,
+                    pressure_guess=current_pressure_guess,
+                    vapor_guess=vapor_guess, kij=kij,
+                )
         except Exception as error:
             raise RuntimeError(
                 "Диаграмма P–x–y не построена: недостоверная или "
@@ -865,6 +890,8 @@ def calculate_pxy(
         xs.append(float(x1))
         ys.append(float(y1))
         current_pressure_guess = pressure
+        current_y_guess = y1
+        previous_x = x1
 
     def evaluate_azeotrope_pressure(x):
         right = next(i for i, value in enumerate(xs) if value >= x)
