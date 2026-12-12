@@ -4,7 +4,10 @@
 """
 
 from functools import partial
+from pathlib import Path
 import os
+
+import matplotlib.pyplot as plt
 
 from scipy.optimize import differential_evolution, minimize_scalar
 
@@ -15,6 +18,7 @@ from vle_calc import (
     ChemicalConstantsPackage,
     _bubble_temperature,
     _temperature_guess,
+    calculate_txy,
 )
 
 
@@ -196,8 +200,8 @@ def fit_binary_interaction_parameter(
         raise ValueError("Нижняя граница k_ij должна быть меньше верхней")
 
     # Differential Evolution использует несколько независимых кандидатов
-    # на каждой итерации. workers=-1 распределяет вычисление невязок
-    # по доступным ядрам CPU; deferred updating требуется SciPy для
+    # на каждой итерации. Несколько процессов распределяют вычисление
+    # невязок по ядрам CPU; deferred updating требуется SciPy для
     # воспроизводимого параллельного режима.
     objective = partial(
         _kij_objective_worker,
@@ -262,6 +266,67 @@ def fit_binary_interaction_parameter(
     }
 
 
+def plot_fit_comparison(mixture, model, fitted_kij, output_path):
+    """
+    Строит T-x-y до и после подбора k_ij с экспериментальными точками.
+    Слева — исходная PR-модель (k_ij=0), справа — модель после подбора.
+    """
+    data = get_experimental_data(mixture)
+    pressure = data["pressure_Pa"]
+
+    before = calculate_txy(
+        temperature_min_K=250.0,
+        temperature_max_K=700.0,
+        pressure_Pa=pressure,
+        n_points=81,
+        mixture=mixture,
+        model=model,
+        kij=0.0,
+    )
+    after = calculate_txy(
+        temperature_min_K=250.0,
+        temperature_max_K=700.0,
+        pressure_Pa=pressure,
+        n_points=81,
+        mixture=mixture,
+        model=model,
+        kij=fitted_kij,
+    )
+
+    fig, axes = plt.subplots(1, 2, figsize=(13, 5), sharey=True)
+    for axis, result, title in (
+        (axes[0], before, "До подбора (k_ij = 0)"),
+        (axes[1], after, "После подбора (k_ij = {:.4f})".format(fitted_kij)),
+    ):
+        axis.plot(result["x1"], result["temperature_K"], label="Расчёт: жидкость")
+        axis.plot(result["y1"], result["temperature_K"], label="Расчёт: пар")
+        axis.scatter(
+            [point[1] for point in data["points"]],
+            [point[0] for point in data["points"]],
+            marker="o",
+            label="Эксперимент: жидкость",
+        )
+        axis.scatter(
+            [point[2] for point in data["points"]],
+            [point[0] for point in data["points"]],
+            marker="x",
+            label="Эксперимент: пар",
+        )
+        axis.set_title(title)
+        axis.set_xlabel("Мольная доля первого компонента")
+        axis.grid(True, alpha=0.3)
+        axis.legend(fontsize=8)
+
+    axes[0].set_ylabel("Температура, K")
+    fig.suptitle("{} — {}".format(mixture, model))
+    fig.tight_layout()
+    output_path = Path(output_path)
+    output_path.parent.mkdir(parents=True, exist_ok=True)
+    fig.savefig(output_path, dpi=160, bbox_inches="tight")
+    plt.close(fig)
+    return str(output_path)
+
+
 def _format_number(value, digits=3):
     if value is None:
         return "—"
@@ -298,3 +363,16 @@ if __name__ == "__main__":
                 _format_number(fit["fitted_temperature_mad_K"]),
             )
         )
+
+        plot_path = (
+            Path(__file__).resolve().parents[1]
+            / "data"
+            / "fit_comparison_{}.png".format(mixture.lower())
+        )
+        saved_plot = plot_fit_comparison(
+            mixture,
+            fit["model"],
+            fit["kij"],
+            plot_path,
+        )
+        print("  График сравнения сохранён:", saved_plot)
