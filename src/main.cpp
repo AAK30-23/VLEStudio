@@ -1726,7 +1726,7 @@ int main(int argc, char *argv[])
         // Количество точек для построения диаграммы
         auto *pointCount = new QSpinBox();
         pointCount->setRange(10, 200);
-        pointCount->setValue(30);
+        pointCount->setValue(101);
 
         // Выбор бинарной смеси
         auto *mixtureCombo = new QComboBox();
