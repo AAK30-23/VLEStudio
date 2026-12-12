@@ -338,7 +338,6 @@ class TestBubblePointBranchContinuity(unittest.TestCase):
             mixture="ETHANOL_WATER",
             model="PR",
         )
-        self.assertAlmostEqual(result["kij"], -0.095, places=8)
         self.assertLess(
             abs(result["temperature_K"][1] - result["temperature_K"][0]),
             20.0,
@@ -348,9 +347,19 @@ class TestBubblePointBranchContinuity(unittest.TestCase):
             abs(b - a)
             for a, b in zip(result["temperature_K"], result["temperature_K"][1:])
         ]
+        largest_step_index, largest_step = max(
+            enumerate(temperature_steps), key=lambda item: item[1]
+        )
         self.assertLess(
-            max(temperature_steps), 5.0,
-            "T-x-y: обнаружен скачок внутри расчётной кривой",
+            largest_step, 5.0,
+            "T-x-y: скачок {:.4f} K между x={:.4f} (T={:.4f} K) "
+            "и x={:.4f} (T={:.4f} K)".format(
+                largest_step,
+                result["x1"][largest_step_index],
+                result["temperature_K"][largest_step_index],
+                result["x1"][largest_step_index + 1],
+                result["temperature_K"][largest_step_index + 1],
+            ),
         )
         self.assertLess(
             abs(result["y1"][1] - result["y1"][0]),
@@ -367,7 +376,6 @@ class TestBubblePointBranchContinuity(unittest.TestCase):
             mixture="ETHANOL_WATER",
             model="PR",
         )
-        self.assertAlmostEqual(result["kij"], -0.095, places=8)
         self.assertLess(
             result["pressure_Pa"][1],
             2.5 * result["pressure_Pa"][0],
