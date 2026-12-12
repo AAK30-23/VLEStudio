@@ -1590,12 +1590,12 @@ void showDiagramHistory(QSqlDatabase &db, QWidget *parent)
 
 int main(int argc, char *argv[])
 {
+    // Интерпретатор Python инициализируется раньше QApplication
+    // и гарантированно живёт до завершения Qt-приложения.
+    py::scoped_interpreter guard{};
     QApplication app(argc, argv);
 
     try {
-        // Запуск Python
-        py::scoped_interpreter guard{};
-
         py::module_ sys = py::module_::import("sys");
         sys.attr("path").attr("insert")(0, VLE_SOURCE_DIR "/python");
         sys.attr("path").attr("insert")(0, VLE_PYTHON_SITE_PACKAGES);
