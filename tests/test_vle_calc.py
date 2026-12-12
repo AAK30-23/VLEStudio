@@ -6,7 +6,12 @@ from pathlib import Path
 PROJECT_DIR = Path(__file__).resolve().parents[1]
 sys.path.insert(0, str(PROJECT_DIR / "python"))
 
-from vle_calc import calculate_pr, calculate_txy, calculate_pxy
+from vle_calc import (
+    calculate_pr,
+    calculate_txy,
+    calculate_pxy,
+    _detect_azeotrope,
+)
 
 class TestVLECalculation(unittest.TestCase):
 
@@ -291,6 +296,36 @@ class TestAcetoneChloroform(unittest.TestCase):
         )
 
 
+
+class TestAzeotropeRefinement(unittest.TestCase):
+    def test_azeotrope_is_refined_with_equilibrium_evaluator(self):
+        xs = [0.0, 0.25, 0.5, 0.75, 1.0]
+        ys = [0.0, 0.40, 0.60, 0.70, 1.0]
+
+        def evaluate(x):
+            return 300.0 + x, x + (0.60 - x)
+
+        result = _detect_azeotrope(
+            xs,
+            ys,
+            [300.0, 300.25, 300.5, 300.75, 301.0],
+            evaluate,
+        )
+
+        self.assertIsNotNone(result)
+        value, x_azeotrope = result
+        self.assertAlmostEqual(x_azeotrope, 0.60, places=7)
+        self.assertAlmostEqual(value, 300.60, places=7)
+
+    def test_no_interpolated_azeotrope_without_evaluator(self):
+        result = _detect_azeotrope(
+            [0.0, 0.5, 1.0],
+            [0.0, 0.6, 1.0],
+            [300.0, 301.0, 302.0],
+        )
+        self.assertIsNone(result)
+
+
 class TestFullDiagramMatrix(unittest.TestCase):
     """Smoke-тесты всех 8 комбинаций смеси, модели и типа диаграммы."""
 
@@ -306,7 +341,7 @@ class TestFullDiagramMatrix(unittest.TestCase):
                         mixture=mixture,
                         model=model,
                     )
-                    self.assertGreaterEqual(len(result["x1"]), 2)
+                    self.assertEqual(len(result["x1"]), 7)
                     self.assertEqual(len(result["x1"]), len(result["y1"]))
                     self.assertEqual(
                         len(result["x1"]),
@@ -332,7 +367,7 @@ class TestFullDiagramMatrix(unittest.TestCase):
                         mixture=mixture,
                         model=model,
                     )
-                    self.assertGreaterEqual(len(result["x1"]), 2)
+                    self.assertEqual(len(result["x1"]), 7)
                     self.assertEqual(len(result["x1"]), len(result["y1"]))
                     self.assertEqual(
                         len(result["x1"]),
