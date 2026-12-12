@@ -342,7 +342,7 @@ def _create_flasher(
     )
 
 
-def _validate_bubble_state(state, x1, tolerance=1e-5):
+def _validate_bubble_state(state, x1, liquid_model, tolerance=1e-5):
     """
     Проверяет, что FlashVL действительно вернул двухфазную точку кипения.
 
@@ -366,39 +366,48 @@ def _validate_bubble_state(state, x1, tolerance=1e-5):
             )
         )
 
-    liquid_zs = [float(value) for value in state.liquid0.zs]
+    overall_zs = [float(value) for value in state.zs]
     vapor_zs = [float(value) for value in state.gas.zs]
 
-    if len(liquid_zs) != 2 or len(vapor_zs) != 2:
+    if len(overall_zs) != 2 or len(vapor_zs) != 2:
         raise RuntimeError("Ожидался бинарный состав фаз")
 
-    if abs(sum(liquid_zs) - 1.0) > tolerance:
-        raise RuntimeError("Состав жидкой фазы не нормирован")
-    if abs(sum(vapor_zs) - 1.0) > tolerance:
-        raise RuntimeError("Состав паровой фазы не нормирован")
+    if abs(sum(overall_zs) - 1.0) > tolerance:
+        raise RuntimeError("Исходный состав не нормирован")
+    if abs(overall_zs[0] - x1) > tolerance:
+        raise RuntimeError("FlashVL изменил исходный состав жидкости")
 
-    if any(value < -tolerance or value > 1.0 + tolerance
-           for value in liquid_zs + vapor_zs):
-        raise RuntimeError("Получен нефизический состав фазы")
-
-    if abs(liquid_zs[0] - x1) > tolerance:
+    if abs(float(state.VF)) > 1e-8:
         raise RuntimeError(
-            "Состав жидкой фазы не соответствует заданному x1: "
-            "{:.8f} вместо {:.8f}; VF={:.8g}, overall_zs={}".format(
-                liquid_zs[0], x1, float(state.VF), list(state.zs)
+            "FlashVL не вернул точку начала кипения: VF={:.8g}".format(
+                float(state.VF)
             )
         )
+
+    if abs(sum(vapor_zs) - 1.0) > tolerance:
+        raise RuntimeError("Состав паровой фазы не нормирован")
+    if any(value < -tolerance or value > 1.0 + tolerance for value in vapor_zs):
+        raise RuntimeError("Получен нефизический состав паровой фазы")
 
     if not math.isfinite(float(state.T)) or not math.isfinite(float(state.P)):
         raise RuntimeError("FlashVL вернул неконечные T или P")
 
-    liquid_f = [float(value) for value in state.liquid0.fugacities()]
-    vapor_f = [float(value) for value in state.gas.fugacities()]
+    # Для VF=0 общий состав должен совпадать с жидким. В thermo 0.6.1
+    # объект state.liquid0 в некоторых bubble-flash ветвях может содержать
+    # состав промежуточного приближения. Поэтому заново строим жидкую фазу
+    # из исходного x и проверяем равновесие именно при заданном составе.
+    liquid = liquid_model.to(
+        T=float(state.T), P=float(state.P), zs=overall_zs
+    )
+    vapor = state.gas.to(
+        T=float(state.T), P=float(state.P), zs=vapor_zs
+    )
+
+    liquid_f = [float(value) for value in liquid.fugacities()]
+    vapor_f = [float(value) for value in vapor.fugacities()]
 
     for index, (f_liquid, f_vapor) in enumerate(zip(liquid_f, vapor_f)):
-        # На чистом конце нулевой компонент не участвует в равновесном
-        # условии; для присутствующих компонентов проверяем ln(fL/fV).
-        if liquid_zs[index] <= tolerance and vapor_zs[index] <= tolerance:
+        if overall_zs[index] <= tolerance and vapor_zs[index] <= tolerance:
             continue
         if (not math.isfinite(f_liquid) or not math.isfinite(f_vapor)
                 or f_liquid <= 0.0 or f_vapor <= 0.0):
@@ -442,7 +451,7 @@ def _bubble_temperature(
     )
 
     state = flasher.flash(P=pressure_Pa, VF=0.0, zs=zs)
-    y1 = _validate_bubble_state(state, x1)
+    y1 = _validate_bubble_state(state, x1, flasher.liquid)
     return float(state.T), y1
 
 
