@@ -326,6 +326,107 @@ class TestAzeotropeRefinement(unittest.TestCase):
         self.assertIsNone(result)
 
 
+class TestBubblePointBranchContinuity(unittest.TestCase):
+    """Регрессия: PR не должен перескакивать на другую ветвь у x1=0."""
+
+    def test_ethanol_water_pr_txy_starts_continuously(self):
+        result = calculate_txy(
+            temperature_min_K=300.0,
+            temperature_max_K=450.0,
+            pressure_Pa=101325.0,
+            n_points=51,
+            mixture="ETHANOL_WATER",
+            model="PR",
+        )
+        self.assertLess(
+            abs(result["temperature_K"][1] - result["temperature_K"][0]),
+            20.0,
+            "T-x-y: скачок температуры между x1=0 и первой внутренней точкой",
+        )
+        temperature_steps = [
+            abs(b - a)
+            for a, b in zip(result["temperature_K"], result["temperature_K"][1:])
+        ]
+        largest_step_index, largest_step = max(
+            enumerate(temperature_steps), key=lambda item: item[1]
+        )
+        self.assertLess(
+            largest_step, 10.0,
+            "T-x-y: скачок {:.4f} K между x={:.4f} (T={:.4f} K) "
+            "и x={:.4f} (T={:.4f} K)".format(
+                largest_step,
+                result["x1"][largest_step_index],
+                result["temperature_K"][largest_step_index],
+                result["x1"][largest_step_index + 1],
+                result["temperature_K"][largest_step_index + 1],
+            ),
+        )
+        self.assertLess(
+            abs(result["y1"][1] - result["y1"][0]),
+            0.5,
+            "T-x-y: скачок состава пара у чистого второго компонента",
+        )
+
+    def test_ethanol_water_pr_pxy_starts_continuously(self):
+        result = calculate_pxy(
+            temperature_K=325.0,
+            pressure_min_Pa=10000.0,
+            pressure_max_Pa=1000000.0,
+            n_points=51,
+            mixture="ETHANOL_WATER",
+            model="PR",
+        )
+        self.assertLess(
+            result["pressure_Pa"][1],
+            2.5 * result["pressure_Pa"][0],
+            "P-x-y: давление первой внутренней точки несовместимо "
+            "с давлением насыщения чистой воды",
+        )
+        pressure_ratios = [
+            max(a, b) / min(a, b)
+            for a, b in zip(result["pressure_Pa"], result["pressure_Pa"][1:])
+        ]
+        self.assertLess(
+            max(pressure_ratios), 2.5,
+            "P-x-y: обнаружен скачок давления внутри расчётной кривой",
+        )
+        self.assertLess(
+            abs(result["y1"][1] - result["y1"][0]),
+            0.5,
+            "P-x-y: скачок состава пара у чистого второго компонента",
+        )
+
+
+    def test_acetone_chloroform_pr_curves_are_continuous(self):
+        t_result = calculate_txy(
+            temperature_min_K=250.0,
+            temperature_max_K=400.0,
+            pressure_Pa=101325.0,
+            n_points=51,
+            mixture="ACETONE_CHLOROFORM",
+            model="PR",
+        )
+        t_steps = [
+            abs(b - a)
+            for a, b in zip(t_result["temperature_K"], t_result["temperature_K"][1:])
+        ]
+        self.assertLess(max(t_steps), 5.0)
+
+        p_result = calculate_pxy(
+            temperature_K=335.0,
+            pressure_min_Pa=1000.0,
+            pressure_max_Pa=1000000.0,
+            n_points=51,
+            mixture="ACETONE_CHLOROFORM",
+            model="PR",
+        )
+        p_ratios = [
+            max(a, b) / min(a, b)
+            for a, b in zip(p_result["pressure_Pa"], p_result["pressure_Pa"][1:])
+        ]
+        self.assertLess(max(p_ratios), 2.5)
+
+
 class TestFullDiagramMatrix(unittest.TestCase):
     """Smoke-тесты всех 8 комбинаций смеси, модели и типа диаграммы."""
 
