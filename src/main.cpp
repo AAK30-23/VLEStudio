@@ -28,6 +28,12 @@
 #include <QStringConverter>
 #include <QScrollArea>
 #include <QSignalBlocker>
+#include <QProcess>
+#include <QHash>
+#include <QJsonDocument>
+#include <QJsonObject>
+#include <QJsonParseError>
+#include <QTemporaryFile>
 
 #include <algorithm>
 
@@ -1781,6 +1787,14 @@ int main(int argc, char *argv[])
         auto *historyButton = new QPushButton("История расчётов");
         auto *diagramHistoryButton =
             new QPushButton("История диаграмм");
+        auto *fitButton = new QPushButton("Подобрать k_ij");
+        fitButton->setToolTip(
+            "Параллельный подбор параметра k_ij по экспериментальным "
+            "VLE-данным при атмосферном давлении"
+        );
+
+        auto *fitStatusLabel = new QLabel("k_ij: значение по умолчанию");
+        fitStatusLabel->setWordWrap(true);
 
         exportDiagramButton->setEnabled(false);
 
@@ -1841,10 +1855,12 @@ int main(int argc, char *argv[])
 
         buttonsLayout2->addWidget(historyButton);
         buttonsLayout2->addWidget(diagramHistoryButton);
+        buttonsLayout2->addWidget(fitButton);
         buttonsLayout2->addStretch();
 
         layout->addLayout(buttonsLayout);
         layout->addLayout(buttonsLayout2);
+        layout->addWidget(fitStatusLabel);
         layout->addWidget(resultLabel);
         layout->addWidget(diagramGroup, 1);
 
@@ -1854,6 +1870,32 @@ int main(int argc, char *argv[])
 
         DiagramResult lastDiagram;
         bool hasDiagram = false;
+
+        // Подобранные из интерфейса значения k_ij: ключ "смесь|модель"
+        QHash<QString, double> fittedKijValues;
+
+        auto updateFitStatus = [&]() {
+            const QString mixture =
+                mixtureCombo->currentData().toString();
+            const QString model =
+                modelCombo->currentData().toString();
+            const QString key = mixture + "|" + model;
+
+            if (fittedKijValues.contains(key)) {
+                fitStatusLabel->setText(
+                    "k_ij (подобран): "
+                    + QString::number(
+                        fittedKijValues.value(key),
+                        'f',
+                        5
+                    )
+                );
+            } else {
+                fitStatusLabel->setText(
+                    "k_ij: значение по умолчанию"
+                );
+            }
+        };
 
         // Обновление интерфейса при выборе режима и смеси
         auto updateCalculationInterface = [&]() {
@@ -1946,6 +1988,8 @@ int main(int argc, char *argv[])
             resultLabel->setText(
                 "Результат расчёта появится здесь."
             );
+
+            updateFitStatus();
         };
 
         // Реакция на изменение типа расчёта
@@ -1965,6 +2009,16 @@ int main(int argc, char *argv[])
             &window,
             [updateCalculationInterface](int) {
                 updateCalculationInterface();
+            }
+        );
+
+        // Обновление подписи подобранного k_ij при смене модели
+        QObject::connect(
+            modelCombo,
+            qOverload<int>(&QComboBox::currentIndexChanged),
+            &window,
+            [updateFitStatus](int) {
+                updateFitStatus();
             }
         );
 
@@ -2052,6 +2106,13 @@ int main(int argc, char *argv[])
                 const QString selectedModel =
                     modelCombo->currentData().toString();
 
+                const QString fitKey =
+                    selectedMixture + "|" + selectedModel;
+                const bool hasCustomKij =
+                    fittedKijValues.contains(fitKey);
+                const double customKij =
+                    hasCustomKij ? fittedKijValues.value(fitKey) : 0.0;
+
                 // Проверяем корректность диапазонов диаграмм.
                 if (selectedMode == "TXY"
                     && temperatureMin->value() >= temperatureMax->value()) {
@@ -2083,13 +2144,26 @@ int main(int argc, char *argv[])
                         secondComponentName(selectedMixture);
 
                     // Вызываем Python-функцию
-                    py::dict result = calc.attr("calculate_point")(
-                        temperature->value(),
-                        pressure->value(),
-                        composition->value(),
-                        selectedMixture.toStdString(),
-                        selectedModel.toStdString()
-                    ).cast<py::dict>();
+                    py::dict result;
+
+                    if (hasCustomKij) {
+                        result = calc.attr("calculate_point")(
+                            temperature->value(),
+                            pressure->value(),
+                            composition->value(),
+                            selectedMixture.toStdString(),
+                            selectedModel.toStdString(),
+                            customKij
+                        ).cast<py::dict>();
+                    } else {
+                        result = calc.attr("calculate_point")(
+                            temperature->value(),
+                            pressure->value(),
+                            composition->value(),
+                            selectedMixture.toStdString(),
+                            selectedModel.toStdString()
+                        ).cast<py::dict>();
+                    }
 
                     lastResult = CalculationResult{};
 
@@ -2169,6 +2243,12 @@ liquid = liquidObj.cast<py::list>();
 
                     output +=
                         "Модель: " + lastResult.model + "\n";
+
+                    if (hasCustomKij) {
+                        output += "k_ij (подобран): "
+                            + QString::number(customKij, 'f', 5)
+                            + "\n";
+                    }
 
                     output +=
                         "Температура: "
@@ -2273,23 +2353,47 @@ liquid = liquidObj.cast<py::list>();
                         py::dict result;
 
                         if (selectedMode == "TXY") {
-                            result = calc.attr("calculate_txy")(
-                                temperatureMin->value(),
-                                temperatureMax->value(),
-                                pressure->value(),
-                                pointCount->value(),
-                                selectedMixture.toStdString(),
-                                selectedModel.toStdString()
-                            ).cast<py::dict>();
+                            if (hasCustomKij) {
+                                result = calc.attr("calculate_txy")(
+                                    temperatureMin->value(),
+                                    temperatureMax->value(),
+                                    pressure->value(),
+                                    pointCount->value(),
+                                    selectedMixture.toStdString(),
+                                    selectedModel.toStdString(),
+                                    customKij
+                                ).cast<py::dict>();
+                            } else {
+                                result = calc.attr("calculate_txy")(
+                                    temperatureMin->value(),
+                                    temperatureMax->value(),
+                                    pressure->value(),
+                                    pointCount->value(),
+                                    selectedMixture.toStdString(),
+                                    selectedModel.toStdString()
+                                ).cast<py::dict>();
+                            }
                         } else {
-                            result = calc.attr("calculate_pxy")(
-                                temperature->value(),
-                                pressureMin->value(),
-                                pressureMax->value(),
-                                pointCount->value(),
-                                selectedMixture.toStdString(),
-                                selectedModel.toStdString()
-                            ).cast<py::dict>();
+                            if (hasCustomKij) {
+                                result = calc.attr("calculate_pxy")(
+                                    temperature->value(),
+                                    pressureMin->value(),
+                                    pressureMax->value(),
+                                    pointCount->value(),
+                                    selectedMixture.toStdString(),
+                                    selectedModel.toStdString(),
+                                    customKij
+                                ).cast<py::dict>();
+                            } else {
+                                result = calc.attr("calculate_pxy")(
+                                    temperature->value(),
+                                    pressureMin->value(),
+                                    pressureMax->value(),
+                                    pointCount->value(),
+                                    selectedMixture.toStdString(),
+                                    selectedModel.toStdString()
+                                ).cast<py::dict>();
+                            }
                         }
 
                         py::list x1List = result["x1"].cast<py::list>();
@@ -2469,6 +2573,12 @@ liquid = liquidObj.cast<py::list>();
                             + modelDisplayName(selectedModel)
                             + "\n";
 
+                        if (hasCustomKij) {
+                            output += "k_ij (подобран): "
+                                + QString::number(customKij, 'f', 5)
+                                + "\n";
+                        }
+
                         output += "Диаграмма: "
                             + diagramKindName(selectedMode)
                             + "\n";
@@ -2646,6 +2756,261 @@ liquid = liquidObj.cast<py::list>();
             &window,
             [&]() {
                 showDiagramHistory(db, &window);
+            }
+        );
+
+        // Параллельный подбор k_ij по экспериментальным VLE-данным.
+        // Запускается отдельным процессом Python, чтобы рабочие процессы
+        // Differential Evolution корректно работали и в Windows, и в Linux.
+        bool fitRunning = false;
+
+        QObject::connect(
+            fitButton,
+            &QPushButton::clicked,
+            &window,
+            [&]() {
+                if (fitRunning) {
+                    return;
+                }
+
+                const QString selectedMixture =
+                    mixtureCombo->currentData().toString();
+                const QString selectedModel =
+                    modelCombo->currentData().toString();
+
+                auto *resultFile = new QTemporaryFile(&window);
+
+                if (!resultFile->open()) {
+                    QMessageBox::critical(
+                        &window,
+                        "Ошибка подбора k_ij",
+                        "Не удалось создать временный файл для результата."
+                    );
+                    delete resultFile;
+                    return;
+                }
+
+                resultFile->close();
+
+                auto *process = new QProcess(&window);
+                process->setWorkingDirectory(
+                    QString(VLE_SOURCE_DIR) + "/python"
+                );
+
+                QStringList arguments;
+                arguments
+                    << QString(VLE_SOURCE_DIR) + "/python/fit_kij_cli.py"
+                    << "--mixture" << selectedMixture
+                    << "--model" << selectedModel
+                    << "--max-points" << "12"
+                    << "--lower" << "-0.5"
+                    << "--upper" << "0.5"
+                    << "--output" << resultFile->fileName();
+
+                fitRunning = true;
+                fitButton->setEnabled(false);
+                fitButton->setText("Подбор k_ij...");
+                fitStatusLabel->setText(
+                    "Выполняется параллельный подбор k_ij "
+                    "по экспериментальным данным..."
+                );
+
+                QObject::connect(
+                    process,
+                    QOverload<int, QProcess::ExitStatus>::of(
+                        &QProcess::finished
+                    ),
+                    &window,
+                    [&, process, resultFile,
+                     selectedMixture, selectedModel]
+                    (int exitCode, QProcess::ExitStatus exitStatus) {
+                        fitRunning = false;
+                        fitButton->setEnabled(true);
+                        fitButton->setText("Подобрать k_ij");
+
+                        const QString diagnostics =
+                            QString::fromLocal8Bit(
+                                process->readAllStandardError()
+                            );
+
+                        if (exitStatus != QProcess::NormalExit
+                            || exitCode != 0) {
+                            updateFitStatus();
+
+                            QMessageBox::critical(
+                                &window,
+                                "Ошибка подбора k_ij",
+                                "Процесс подбора завершился с ошибкой "
+                                "(код " + QString::number(exitCode) + ").\n"
+                                    + diagnostics.right(1500)
+                            );
+
+                            process->deleteLater();
+                            resultFile->deleteLater();
+                            return;
+                        }
+
+                        QFile resultJson(resultFile->fileName());
+
+                        if (!resultJson.open(QIODevice::ReadOnly)) {
+                            updateFitStatus();
+
+                            QMessageBox::critical(
+                                &window,
+                                "Ошибка подбора k_ij",
+                                "Не удалось прочитать результат: "
+                                    + resultJson.errorString()
+                            );
+
+                            process->deleteLater();
+                            resultFile->deleteLater();
+                            return;
+                        }
+
+                        const QByteArray payload =
+                            resultJson.readAll();
+                        resultJson.close();
+
+                        QJsonParseError parseError;
+                        const QJsonDocument document =
+                            QJsonDocument::fromJson(
+                                payload,
+                                &parseError
+                            );
+
+                        if (parseError.error
+                                != QJsonParseError::NoError
+                            || !document.isObject()
+                            || !document.object()
+                                    .value("kij")
+                                    .isDouble()) {
+                            updateFitStatus();
+
+                            QMessageBox::critical(
+                                &window,
+                                "Ошибка подбора k_ij",
+                                "Некорректный формат результата: "
+                                    + parseError.errorString()
+                            );
+
+                            process->deleteLater();
+                            resultFile->deleteLater();
+                            return;
+                        }
+
+                        const QJsonObject object =
+                            document.object();
+
+                        const double kij =
+                            object.value("kij").toDouble();
+                        const double initialMadT =
+                            object.value(
+                                "initial_temperature_mad_K"
+                            ).toDouble();
+                        const double fittedMadT =
+                            object.value(
+                                "fitted_temperature_mad_K"
+                            ).toDouble();
+                        const double initialMadY =
+                            object.value("initial_y1_mad").toDouble();
+                        const double fittedMadY =
+                            object.value("fitted_y1_mad").toDouble();
+                        const int pointCount =
+                            object.value("point_count").toInt();
+
+                        QString message;
+
+                        message += "Подбор k_ij завершён.\n\n";
+                        message += "Смесь: "
+                            + mixtureDisplayName(selectedMixture)
+                            + "\n";
+                        message += "Модель: "
+                            + modelDisplayName(selectedModel)
+                            + "\n";
+                        message += "Экспериментальных точек: "
+                            + QString::number(pointCount)
+                            + "\n\n";
+                        message += "k_ij = "
+                            + QString::number(kij, 'f', 5)
+                            + "\n";
+                        message += "MAD(T): "
+                            + QString::number(initialMadT, 'f', 3)
+                            + " → "
+                            + QString::number(fittedMadT, 'f', 3)
+                            + " K\n";
+                        message += "MAD(y1): "
+                            + QString::number(initialMadY, 'f', 4)
+                            + " → "
+                            + QString::number(fittedMadY, 'f', 4)
+                            + "\n\n";
+                        message +=
+                            "Применить подобранное значение k_ij "
+                            "для последующих расчётов?";
+
+                        const auto answer = QMessageBox::question(
+                            &window,
+                            "Подбор k_ij",
+                            message,
+                            QMessageBox::Yes | QMessageBox::No,
+                            QMessageBox::Yes
+                        );
+
+                        if (answer == QMessageBox::Yes) {
+                            fittedKijValues.insert(
+                                selectedMixture + "|" + selectedModel,
+                                kij
+                            );
+
+                            resultLabel->setText(
+                                "Подобран k_ij = "
+                                + QString::number(kij, 'f', 5)
+                                + ". Нажмите «Рассчитать», чтобы "
+                                "пересчитать выбранный режим "
+                                "с новым значением."
+                            );
+                        }
+
+                        updateFitStatus();
+
+                        process->deleteLater();
+                        resultFile->deleteLater();
+                    }
+                );
+
+                QObject::connect(
+                    process,
+                    &QProcess::errorOccurred,
+                    &window,
+                    [&, process, resultFile](
+                        QProcess::ProcessError error
+                    ) {
+                        if (error != QProcess::FailedToStart) {
+                            return;
+                        }
+
+                        fitRunning = false;
+                        fitButton->setEnabled(true);
+                        fitButton->setText("Подобрать k_ij");
+                        updateFitStatus();
+
+                        QMessageBox::critical(
+                            &window,
+                            "Ошибка подбора k_ij",
+                            "Не удалось запустить Python:\n"
+                                + QString(VLE_PYTHON_EXECUTABLE)
+                                + "\n"
+                                + process->errorString()
+                        );
+
+                        process->deleteLater();
+                        resultFile->deleteLater();
+                    }
+                );
+
+                process->start(
+                    QString(VLE_PYTHON_EXECUTABLE),
+                    arguments
+                );
             }
         );
 

@@ -7,8 +7,6 @@ from functools import partial
 from pathlib import Path
 import os
 
-import matplotlib.pyplot as plt
-
 from scipy.optimize import differential_evolution, minimize_scalar
 
 from experimental_data import get_experimental_data
@@ -273,6 +271,8 @@ def plot_fit_comparison(mixture, model, fitted_kij, output_path):
     Строит T-x-y до и после подбора k_ij с экспериментальными точками.
     Слева — исходная PR-модель (k_ij=0), справа — модель после подбора.
     """
+    import matplotlib.pyplot as plt
+
     data = get_experimental_data(mixture)
     pressure = data["pressure_Pa"]
 
