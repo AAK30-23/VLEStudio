@@ -259,7 +259,7 @@ struct MixtureSelection {
     QString firstLabel() const
     {
         return firstGenitive.isEmpty()
-            ? QStringLiteral("компонента 1")
+            ? firstName.toLower()
             : firstGenitive;
     }
 };
@@ -2406,7 +2406,9 @@ int main(int argc, char *argv[])
             setFieldVisible(cas2Label, cas2Edit, !listMode);
 
             QString firstLabelText = "компонента 1";
-            bool unifacEnabled = true;
+            // В режиме CAS модель UNIFAC по умолчанию недоступна,
+            // пока оба вещества не проверены по базе thermo.
+            bool unifacEnabled = listMode;
             bool selectionValid = false;
 
             if (listMode) {
@@ -2421,6 +2423,24 @@ int main(int argc, char *argv[])
                         makeMixtureSelection(first, second);
 
                     if (selection.valid) {
+                        selectionValid = true;
+                        unifacEnabled = selection.supportsUnifac();
+                        firstLabelText = selection.firstLabel();
+                        activeSelection = selection;
+                    }
+                }
+            } else {
+                // Проверяем введённые CAS-номера по thermo и сразу
+                // отражаем доступность UNIFAC в интерфейсе.
+                const QString firstCas = cas1Edit->text().trimmed();
+                const QString secondCas = cas2Edit->text().trimmed();
+
+                if (!firstCas.isEmpty() && !secondCas.isEmpty()) {
+                    MixtureSelection selection;
+                    QString selectionError;
+
+                    if (resolveCurrentMixture(selection, selectionError)
+                        && selection.valid) {
                         selectionValid = true;
                         unifacEnabled = selection.supportsUnifac();
                         firstLabelText = selection.firstLabel();
