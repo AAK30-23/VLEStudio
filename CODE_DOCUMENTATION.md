@@ -32,11 +32,15 @@
 
 ## 1. Общая картина
 
-VLE Studio — настольное приложение на C++17/Qt 6 Widgets для расчёта парожидкостного равновесия бинарных смесей:
+VLE Studio — настольное приложение на C++17/Qt 6 Widgets для расчёта парожидкостного равновесия произвольных бинарных смесей. Компоненты задаются двумя способами: выбором из справочника SQLite (20 начальных веществ) или ручным вводом CAS-номеров. В Python CAS нормализуется через `chemicals.CAS_from_any`, а `ChemicalConstantsPackage.from_IDs` проверяет наличие данных в `thermo`.
 
-- `ETHANOL_WATER` — этанол (компонент 1) – вода (компонент 2);
-- `ACETONE_CHLOROFORM` — ацетон (компонент 1) – хлороформ (компонент 2);
-- `AMMONIA_BUTANOL` — аммиак (компонент 1) – 1-бутанол (компонент 2); для неё доступна только модель `PR` (у аммиака в базе `thermo` нет групп UNIFAC), экспериментальные данные для подбора `k_ij` не включены.
+Встроенные расчётные примеры:
+
+- `ETHANOL_WATER` — этанол – вода;
+- `ACETONE_CHLOROFORM` — ацетон – хлороформ;
+- `AMMONIA_BUTANOL` — аммиак – 1-бутанол (только `PR`: для аммиака отсутствуют группы UNIFAC).
+
+Для пользовательской пары Python формирует спецификацию `CAS:<cas1>|<cas2>`. `UNIFAC_PR` разрешается только при наличии групп Dortmund UNIFAC у обоих компонентов. Экспериментальные наборы и калиброванные `k_ij` есть не для всех пользовательских пар; без экспериментальных точек подбор `k_ij` невозможен.
 
 Поддерживаются:
 
@@ -146,10 +150,8 @@ C++ разбирает dict → QVector<double> / QPointF → DiagramWidget / QT
 
 Простые преобразователи кодов в русские подписи:
 
-- `mixtureDisplayName(mixture)` → `"Ацетон – хлороформ"` / `"Аммиак – бутанол"` / `"Этанол – вода"`;
-- `firstComponentName(mixture)` → `"ацетон"` / `"аммиак"` / `"этанол"`;
-- `secondComponentName(mixture)` → `"хлороформ"` / `"бутанол"` / `"вода"`;
-- `firstComponentGenitiveName(mixture)` → `"ацетона"` / `"аммиака"` / `"этанола"` (для подписей «Мольная доля …»);
+- `mixtureDisplayName(mixture)` используется для трёх встроенных кодов; для пользовательской пары в истории и результатах сохраняется динамическое имя `<компонент 1> – <компонент 2>`;
+- `MixtureSelection::firstLabel()` формирует подпись оси и состава из родительного падежа встроенного вещества или названия компонента, полученного по CAS;
 - `modelDisplayName(model)` → `"UNIFAC + Peng–Robinson (gamma–phi)"` / `"Peng–Robinson (phi–phi)"`;
 - `diagramKindName(kind)` → `"P–x–y"` / `"T–x–y"`.
 
@@ -311,7 +313,9 @@ C++ разбирает dict → QVector<double> / QPointF → DiagramWidget / QT
 
 | Элемент | Диапазон / значения | По умолчанию |
 |---|---|---|
-| `mixtureCombo` | `Этанол – вода` (`ETHANOL_WATER`), `Ацетон – хлороформ` (`ACETONE_CHLOROFORM`), `Аммиак – бутанол` (`AMMONIA_BUTANOL`) | `ETHANOL_WATER` |
+| `listModeRadio` / `casModeRadio` | Выбор двух веществ из SQLite-справочника (20 записей) или ручной ввод CAS-номеров | Выбор из списка |
+| `substance1Combo` / `substance2Combo` | Вещества с названием и CAS-номером | Этанол / вода |
+| `cas1Edit` / `cas2Edit` | CAS-номера двух компонентов; проверяются через Python/`thermo` | Пусто |
 | `calculationTypeCombo` | `Одна точка равновесия` (`POINT`), `Диаграмма T–x–y` (`TXY`), `Диаграмма P–x–y` (`PXY`) | `POINT` |
 | `modelCombo` | `Peng–Robinson (phi–phi)` (`PR`), `UNIFAC + Peng–Robinson (gamma–phi)` (`UNIFAC_PR`) | `PR` |
 | `temperature` | 200…800 K, 2 знака, суффикс ` K` | 350.0 |
@@ -343,9 +347,11 @@ C++ разбирает dict → QVector<double> / QPointF → DiagramWidget / QT
 
 Вызывается при смене типа расчёта, смеси и при старте. Делает:
 
-- определяет `mode` и `mixture`;
-- через `firstComponentGenitiveName(mixture)` получает родительный падеж компонента (`"этанола"`, `"ацетона"`, `"аммиака"`) для подписи состава и подписи оси X (`"Мольная доля <компонент>"`);
-- управляет доступностью моделей: для `AMMONIA_BUTANOL` пункт `UNIFAC_PR` в `modelCombo` отключается (с подсказкой, что в `thermo` нет групп UNIFAC для аммиака); если была выбрана `UNIFAC_PR`, модель переключается на `PR` (`index 0`); при возврате к другой смеси пункт `UNIFAC_PR` снова включается;
+- определяет режим расчёта и текущую пару компонентов;
+- в режиме списка читает CAS, названия, родительные формы и флаг UNIFAC из SQLite-справочника;
+- в режиме ручного ввода вызывает `resolve_component` для каждого CAS, проверяет существование вещества в `thermo`, получает канонический CAS, имя и доступность групп UNIFAC;
+- формирует `MixtureSelection` со спецификацией `CAS:<cas1>|<cas2>` и отображаемым названием смеси;
+- отключает `UNIFAC_PR`, если группы UNIFAC отсутствуют хотя бы у одного компонента; в режиме CAS модель не включается до успешной проверки обоих номеров;
 - видимость полей:
   - `temperature` — в `POINT` и `PXY`;
   - `pressure` — в `POINT` и `TXY`;
@@ -529,7 +535,10 @@ DEFAULT_KIJ = {
   - если `kij is None`: для `model == "PR"` берётся `DEFAULT_KIJ[mixture]`, для `UNIFAC_PR` — `0.0`;
   - иначе используется переданное значение (в том числе явный `0.0` — отключает калибровку);
   - проверяет конечность числа (`_validate_number(..., positive=False)`) и возвращает `float`.
-- `_validate_mixture_and_model(mixture, model)`: проверяет вхождение в `MIXTURES`/`MODELS`; дополнительно проверяет, что модель входит в `MIXTURE_MODELS[mixture]`. Для `AMMONIA_BUTANOL` + `UNIFAC_PR` выбрасывается `ValueError` с пояснением, что в базе `thermo` отсутствуют группы UNIFAC для аммиака; возвращает кортеж компонентов.
+- `_canonicalize_cas(identifier)` и `resolve_component(identifier)`: нормализуют CAS, находят химическое вещество и проверяют наличие данных и групп UNIFAC в `thermo`;
+- `_resolve_mixture_spec(mixture)`: принимает встроенный код или спецификацию `CAS:<cas1>|<cas2>`; распознаёт встроенные пары, чтобы сохранить их калиброванные параметры и экспериментальные данные;
+- `available_models(mixture)`: возвращает доступные модели для выбранной пары;
+- `_validate_mixture_and_model(mixture, model)`: проверяет модель и доступность групп UNIFAC для обоих компонентов, возвращает идентификаторы компонентов для расчёта.
 - `_validate_number(value, name, positive=True)`:
   - отклоняет `bool`, нечисловые типы, `NaN`/`inf` (`math.isfinite`);
   - при `positive=True` требует `value > 0`, иначе `ValueError("... должно быть положительным")`; при `positive=False` допускает 0 и отрицательные конечные значения.
@@ -1075,13 +1084,11 @@ cmake --build build --config Release --parallel 4
 
 ### Добавление новой смеси
 
-1. Добавить код и компоненты в `MIXTURES` (`python/vle_calc.py`), модель(и) в `MIXTURE_MODELS` и значение по умолчанию в `DEFAULT_KIJ`.
-   - Для модели `PR` достаточно `("ammonia", "1-butanol")` — компоненты берутся из базы `thermo`.
-   - Для `UNIFAC_PR` нужно проверить наличие групп: `ChemicalConstantsPackage.from_IDs([...])` → `constants.UNIFAC_Dortmund_groups` должен быть непустым для каждого компонента. У аммиака он `{}`, поэтому `AMMONIA_BUTANOL` зарегистрирована только с `PR`; попытка вызвать `UNIFAC_PR` даёт `ValueError` от `_validate_mixture_and_model`.
-2. Добавить экспериментальные данные в `EXPERIMENTAL_VLE` (`experimental_data.py`), если нужны сравнение точности и подбор `k_ij`; без данных `fit_binary_interaction_parameter`/`compare_with_experiment` для смеси выбросят `ValueError`, а `vle_analysis.py` при запуске пропустит такую смесь. Для `AMMONIA_BUTANOL` экспериментальные данные пока не включены, поэтому кнопка «Подобрать k_ij» в UI показывает диалог ошибки с сообщением «Нет экспериментальных данных для смеси: 'AMMONIA_BUTANOL'».
-3. В `src/main.cpp`: пункт в `mixtureCombo` (`addItem("Имя", "CODE")`), обновить `mixtureDisplayName`, `firstComponentName`, `secondComponentName`, `firstComponentGenitiveName`. Если модель недоступна для смеси, добавить её отключение в `updateCalculationInterface` (как для `UNIFAC_PR` + `AMMONIA_BUTANOL`) и защитную проверку в обработчике «Рассчитать».
-4. Добавить/обновить тесты и, при необходимости, матрицу в `tests/test_vle_calc.py` (`TestFullDiagramMatrix` уже использует `MIXTURES` и `MIXTURE_MODELS`).
-5. Для компонентов, отсутствующих в базе `thermo`, потребуются дополнительные параметры/группы UNIFAC.
+1. Для встроенного примера добавьте запись в `MIXTURES` и доступные модели в `MIXTURE_MODELS`; значение `DEFAULT_KIJ` задавайте только при наличии обоснования/калибровки.
+2. Для появления вещества в списке добавьте его в `SUBSTANCE_SEEDS` в `src/main.cpp` (название, форма для подписи, CAS, thermo ID и флаг UNIFAC), затем проверьте CAS и группы UNIFAC тестом через `resolve_component`. При старте приложения записи добавляются в SQLite через `INSERT OR IGNORE`.
+3. Для произвольной пары, введённой по CAS, отдельный код смеси в `MIXTURES` не нужен: Python формирует спецификацию `CAS:<cas1>|<cas2>`. Для `UNIFAC_PR` группы Dortmund должны быть доступны у обоих веществ.
+4. Экспериментальные данные добавляйте в `EXPERIMENTAL_VLE`, если нужны сравнение точности и подбор `k_{ij}`. Для произвольных пар без экспериментального набора расчёты POINT/TXY/PXY возможны, но сравнение с экспериментом и подбор параметра невозможны.
+5. Добавьте тесты на CAS-валидацию, обе модели (если UNIFAC доступна) и все три режима расчёта. Для веществ, отсутствующих в базе `thermo`, потребуются дополнительные физические свойства и/или группы UNIFAC.
 
 ### Добавление новой модели
 
