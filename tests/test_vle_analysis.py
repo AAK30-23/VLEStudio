@@ -5,7 +5,7 @@ from pathlib import Path
 PROJECT_DIR = Path(__file__).resolve().parents[1]
 sys.path.insert(0, str(PROJECT_DIR / "python"))
 
-from vle_calc import calculate_azeotrope, calculate_point
+from vle_calc import MIXTURE_MODELS, calculate_azeotrope, calculate_point
 from vle_analysis import (
     compare_with_experiment,
     evaluate_models,
@@ -19,10 +19,11 @@ class TestPointCalculation(unittest.TestCase):
         conditions = {
             "ETHANOL_WATER": 351.0,
             "ACETONE_CHLOROFORM": 335.0,
+            "AMMONIA_BUTANOL": 300.0,
         }
 
         for mixture, temperature in conditions.items():
-            for model in ("PR", "UNIFAC_PR"):
+            for model in MIXTURE_MODELS[mixture]:
                 with self.subTest(mixture=mixture, model=model):
                     result = calculate_point(
                         T=temperature,
@@ -158,6 +159,29 @@ class TestAccuracy(unittest.TestCase):
         self.assertLess(
             result["fitted_temperature_mad_K"],
             result["initial_temperature_mad_K"],
+        )
+
+    def test_cas_spec_uses_builtin_experimental_data(self):
+        stats = compare_with_experiment(
+            "CAS:64-17-5|7732-18-5",
+            "PR",
+            max_points=3,
+        )
+
+        self.assertEqual(stats["point_count"], 3)
+        self.assertLess(stats["temperature_mad_K"], 5.0)
+
+    def test_fitting_without_experimental_data_reports_error(self):
+        with self.assertRaises(ValueError) as context:
+            fit_binary_interaction_parameter(
+                "CAS:7664-41-7|71-36-3",
+                model="PR",
+                max_points=4,
+            )
+
+        self.assertIn(
+            "Нет экспериментальных данных",
+            str(context.exception),
         )
 
     def test_unknown_mixture_is_rejected(self):

@@ -1,5 +1,6 @@
 import math
 
+from chemicals import CAS_from_any, search_chemical
 from scipy.optimize import brentq, least_squares
 
 from thermo import GibbsExcessLiquid
@@ -238,10 +239,20 @@ def calculate_bubble_point_gamma_phi(
 MIXTURES = {
     "ETHANOL_WATER": ("ethanol", "water"),
     "ACETONE_CHLOROFORM": ("acetone", "chloroform"),
+    "AMMONIA_BUTANOL": ("ammonia", "1-butanol"),
 }
 
 # Коды поддерживаемых термодинамических моделей
 MODELS = ("PR", "UNIFAC_PR")
+
+# Доступные модели для каждой смеси.
+# В базе thermo для аммиака отсутствуют группы UNIFAC
+# (UNIFAC_Dortmund_groups == {}), поэтому UNIFAC_PR для AMMONIA_BUTANOL недоступна.
+MIXTURE_MODELS = {
+    "ETHANOL_WATER": ("PR", "UNIFAC_PR"),
+    "ACETONE_CHLOROFORM": ("PR", "UNIFAC_PR"),
+    "AMMONIA_BUTANOL": ("PR",),
+}
 
 # PR requires a binary interaction parameter for strongly polar mixtures.
 # ETHANOL_WATER was calibrated against the bundled 43-point VLE dataset.
@@ -249,27 +260,173 @@ MODELS = ("PR", "UNIFAC_PR")
 DEFAULT_KIJ = {
     "ETHANOL_WATER": -0.095,
     "ACETONE_CHLOROFORM": 0.0,
+    "AMMONIA_BUTANOL": 0.0,
 }
+
+
+_BUILTIN_CAS_PAIRS = None
+
+
+def _canonicalize_cas(identifier):
+    """Приводит CAS-номер (или имя/ID) к каноническому CAS и метаданным."""
+    text = str(identifier).strip()
+
+    if not text:
+        raise ValueError("Не указан CAS-номер вещества")
+
+    try:
+        cas = CAS_from_any(text)
+        metadata = search_chemical(cas)
+    except Exception as error:
+        raise ValueError(
+            "Вещество {!r} не найдено в базе thermo: {}".format(
+                identifier, error
+            )
+        ) from error
+
+    return cas, metadata
+
+
+def resolve_component(identifier):
+    """
+    Проверяет вещество по CAS-номеру (или имени/ID) в базе thermo.
+
+    Возвращает словарь: cas, name, formula, unifac_available.
+    Используется интерфейсом при вводе CAS-номеров.
+    """
+    cas, metadata = _canonicalize_cas(identifier)
+
+    try:
+        constants, properties = ChemicalConstantsPackage.from_IDs([cas])
+    except Exception as error:
+        raise ValueError(
+            "Для вещества с CAS {!r} нет данных в thermo: {}".format(
+                identifier, error
+            )
+        ) from error
+
+    groups = (
+        constants.UNIFAC_Dortmund_groups[0]
+        if constants.UNIFAC_Dortmund_groups
+        else {}
+    )
+
+    return {
+        "cas": cas,
+        "name": metadata.common_name or metadata.iupac_name or cas,
+        "formula": metadata.formula,
+        "unifac_available": bool(groups),
+    }
+
+
+def _parse_cas_mixture(mixture):
+    """Разбирает спецификацию смеси вида 'CAS:<cas1>|<cas2>'."""
+    if not isinstance(mixture, str) or not mixture.startswith("CAS:"):
+        return None
+
+    parts = mixture[4:].split("|")
+
+    if (len(parts) != 2 or not parts[0].strip()
+            or not parts[1].strip()):
+        raise ValueError(
+            "Некорректный формат смеси: ожидается 'CAS:<cas1>|<cas2>'"
+        )
+
+    return parts[0].strip(), parts[1].strip()
+
+
+def _builtin_cas_pairs():
+    """Словарь (CAS1, CAS2) -> код встроенной смеси (для канонизации)."""
+    global _BUILTIN_CAS_PAIRS
+
+    if _BUILTIN_CAS_PAIRS is None:
+        pairs = {}
+        for code, components in MIXTURES.items():
+            cas1 = CAS_from_any(components[0])
+            cas2 = CAS_from_any(components[1])
+            pairs[(cas1, cas2)] = code
+        _BUILTIN_CAS_PAIRS = pairs
+
+    return _BUILTIN_CAS_PAIRS
+
+
+def _resolve_mixture_spec(mixture):
+    """
+    Возвращает (components, builtin_code) для кода смеси или строки
+    'CAS:<cas1>|<cas2>'.
+
+    Для пары, совпадающей с встроенной смесью (в том же порядке),
+    возвращается код встроенной смеси, чтобы работали калиброванные
+    значения k_ij и экспериментальные данные. Для остальных пар
+    компонентами служат канонические CAS-номера (thermo их принимает),
+    builtin_code равен None.
+    """
+    if mixture in MIXTURES:
+        return MIXTURES[mixture], mixture
+
+    cas_pair = _parse_cas_mixture(mixture)
+
+    if cas_pair is None:
+        raise ValueError(
+            "Неизвестная смесь: {!r}. Допустимые значения: {} "
+            "или строка 'CAS:<cas1>|<cas2>'".format(
+                mixture, ", ".join(sorted(MIXTURES))
+            )
+        )
+
+    cas1, _ = _canonicalize_cas(cas_pair[0])
+    cas2, _ = _canonicalize_cas(cas_pair[1])
+
+    if cas1 == cas2:
+        raise ValueError(
+            "Компоненты смеси должны быть разными веществами"
+        )
+
+    builtin_code = _builtin_cas_pairs().get((cas1, cas2))
+
+    if builtin_code is not None:
+        return MIXTURES[builtin_code], builtin_code
+
+    return (cas1, cas2), None
+
+
+def _allowed_models(components, builtin_code):
+    """Модели, допустимые для смеси с данными компонентами."""
+    if builtin_code is not None:
+        return MIXTURE_MODELS[builtin_code]
+
+    constants, _ = ChemicalConstantsPackage.from_IDs(list(components))
+    groups = constants.UNIFAC_Dortmund_groups
+
+    if groups and all(bool(group_dict) for group_dict in groups):
+        return ("PR", "UNIFAC_PR")
+
+    return ("PR",)
+
+
+def available_models(mixture):
+    """Возвращает кортеж доступных моделей для кода/спецификации смеси."""
+    components, builtin_code = _resolve_mixture_spec(mixture)
+    return _allowed_models(components, builtin_code)
 
 
 def _resolve_kij(mixture, model, kij):
     if kij is None:
-        value = DEFAULT_KIJ[mixture] if model == "PR" else 0.0
+        _, builtin_code = _resolve_mixture_spec(mixture)
+
+        if builtin_code is not None and model == "PR":
+            value = DEFAULT_KIJ[builtin_code]
+        else:
+            value = 0.0
     else:
         value = kij
+
     _validate_number(value, "kij", positive=False)
     return float(value)
 
 
 def _validate_mixture_and_model(mixture, model):
     """Проверяет коды смеси и модели, возвращает компоненты смеси."""
-    if mixture not in MIXTURES:
-        raise ValueError(
-            "Неизвестная смесь: {!r}. Допустимые значения: {}".format(
-                mixture, ", ".join(sorted(MIXTURES))
-            )
-        )
-
     if model not in MODELS:
         raise ValueError(
             "Неизвестная модель: {!r}. Допустимые значения: {}".format(
@@ -277,7 +434,43 @@ def _validate_mixture_and_model(mixture, model):
             )
         )
 
-    return MIXTURES[mixture]
+    components, builtin_code = _resolve_mixture_spec(mixture)
+    allowed_models = _allowed_models(components, builtin_code)
+
+    if model not in allowed_models:
+        if model == "UNIFAC_PR":
+            constants, _ = ChemicalConstantsPackage.from_IDs(
+                list(components)
+            )
+            missing = [
+                component
+                for component, groups in zip(
+                    components,
+                    constants.UNIFAC_Dortmund_groups,
+                )
+                if not groups
+            ]
+
+            if missing:
+                reason = (
+                    "в базе thermo отсутствуют группы UNIFAC для "
+                    "компонентов: " + ", ".join(missing)
+                )
+            else:
+                reason = "модель не предусмотрена для этой смеси"
+        else:
+            reason = "модель не предусмотрена для этой смеси"
+
+        raise ValueError(
+            "Модель {} недоступна для смеси {} (доступны: {}): {}".format(
+                model,
+                mixture,
+                ", ".join(allowed_models),
+                reason,
+            )
+        )
+
+    return components
 
 
 def _validate_number(value, name, positive=True):
@@ -966,7 +1159,8 @@ def calculate_txy(
 
     pressure_Pa — давление, Pa.
     n_points — количество точек по составу жидкости.
-    mixture — код смеси: ETHANOL_WATER или ACETONE_CHLOROFORM.
+    mixture — код смеси: ETHANOL_WATER, ACETONE_CHLOROFORM или
+    AMMONIA_BUTANOL (для неё доступна только модель PR).
     model — код модели: PR или UNIFAC_PR.
     kij — параметр бинарного взаимодействия для Peng–Robinson.
 
@@ -1099,7 +1293,8 @@ def calculate_pxy(
     строятся по составу жидкости).
 
     n_points — количество точек по составу жидкости.
-    mixture — код смеси: ETHANOL_WATER или ACETONE_CHLOROFORM.
+    mixture — код смеси: ETHANOL_WATER, ACETONE_CHLOROFORM или
+    AMMONIA_BUTANOL (для неё доступна только модель PR).
     model — код модели: PR или UNIFAC_PR.
     kij — параметр бинарного взаимодействия для Peng–Robinson.
 
@@ -1224,7 +1419,8 @@ def calculate_point(
     T — температура, K.
     P — давление, Pa.
     x1 — мольная доля первого компонента в исходном составе.
-    mixture — код смеси: ETHANOL_WATER или ACETONE_CHLOROFORM.
+    mixture — код смеси: ETHANOL_WATER, ACETONE_CHLOROFORM или
+    AMMONIA_BUTANOL (для неё доступна только модель PR).
     model — код модели: PR или UNIFAC_PR.
     kij — параметр бинарного взаимодействия для Peng–Robinson.
 

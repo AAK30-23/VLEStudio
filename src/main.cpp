@@ -22,6 +22,9 @@
 #include <QDir>
 #include <QVariant>
 #include <QComboBox>
+#include <QStandardItemModel>
+#include <QRadioButton>
+#include <QLineEdit>
 #include <QFileDialog>
 #include <QFile>
 #include <QTextStream>
@@ -95,13 +98,35 @@ QString mixtureDisplayName(const QString &mixture)
         return "Ацетон – хлороформ";
     }
 
-    return "Этанол – вода";
+    if (mixture == "AMMONIA_BUTANOL") {
+        return "Аммиак – бутанол";
+    }
+
+    if (mixture == "ETHANOL_WATER") {
+        return "Этанол – вода";
+    }
+
+    // Для произвольных смесей в поле mixture сохраняется готовая подпись.
+    return mixture;
 }
 
 QString firstComponentName(const QString &mixture)
 {
     if (mixture == "ACETONE_CHLOROFORM") {
         return "ацетон";
+    }
+
+    if (mixture == "AMMONIA_BUTANOL") {
+        return "аммиак";
+    }
+
+    if (mixture == "ETHANOL_WATER") {
+        return "этанол";
+    }
+
+    const int separator = mixture.indexOf(" – ");
+    if (separator > 0) {
+        return mixture.left(separator).trimmed().toLower();
     }
 
     return "этанол";
@@ -113,7 +138,229 @@ QString secondComponentName(const QString &mixture)
         return "хлороформ";
     }
 
+    if (mixture == "AMMONIA_BUTANOL") {
+        return "бутанол";
+    }
+
+    if (mixture == "ETHANOL_WATER") {
+        return "вода";
+    }
+
+    const int separator = mixture.indexOf(" – ");
+    if (separator > 0) {
+        return mixture.mid(separator + 3).trimmed().toLower();
+    }
+
     return "вода";
+}
+
+QString firstComponentGenitiveName(const QString &mixture)
+{
+    if (mixture == "ACETONE_CHLOROFORM") {
+        return "ацетона";
+    }
+
+    if (mixture == "AMMONIA_BUTANOL") {
+        return "аммиака";
+    }
+
+    return "этанола";
+}
+
+// Извлекает из исключения Python короткое сообщение для пользователя:
+// без traceback и без префикса с именем класса исключения.
+QString pythonErrorMessage(const std::string &raw)
+{
+    QString text = QString::fromStdString(raw);
+
+    const int tracebackStart = text.indexOf("\n\nAt:");
+    if (tracebackStart >= 0) {
+        text = text.left(tracebackStart);
+    }
+
+    const int newline = text.indexOf('\n');
+    if (newline >= 0) {
+        text = text.left(newline);
+    }
+
+    const int colon = text.indexOf(": ");
+    if (colon > 0 && colon < 60) {
+        const QString prefix = text.left(colon);
+        if (!prefix.contains(' ') && !prefix.contains('.')) {
+            text = text.mid(colon + 2);
+        }
+    }
+
+    return text.trimmed();
+}
+
+// ---------------------------------------------------------------------------
+// Справочник веществ и выбор произвольной бинарной смеси
+
+struct SubstanceSeed {
+    const char *name;
+    const char *genitive;
+    const char *cas;
+    const char *thermoId;
+    bool unifacAvailable;
+};
+
+static const SubstanceSeed SUBSTANCE_SEEDS[] = {
+    {"Этанол", "этанола", "64-17-5", "ethanol", true},
+    {"Вода", "воды", "7732-18-5", "water", true},
+    {"Метанол", "метанола", "67-56-1", "methanol", true},
+    {"1-Пропанол", "1-пропанола", "71-23-8", "1-propanol", true},
+    {"2-Пропанол", "2-пропанола", "67-63-0", "2-propanol", true},
+    {"1-Бутанол", "1-бутанола", "71-36-3", "1-butanol", true},
+    {"Ацетон", "ацетона", "67-64-1", "acetone", true},
+    {"Хлороформ", "хлороформа", "67-66-3", "chloroform", true},
+    {"Ацетонитрил", "ацетонитрила", "75-05-8", "acetonitrile", true},
+    {"Бензол", "бензола", "71-43-2", "benzene", true},
+    {"Толуол", "толуола", "108-88-3", "toluene", true},
+    {"н-Гексан", "н-гексана", "110-54-3", "n-hexane", true},
+    {"Циклогексан", "циклогексана", "110-82-7", "cyclohexane", true},
+    {"Этилацетат", "этилацетата", "141-78-6", "ethyl acetate", true},
+    {"Уксусная кислота", "уксусной кислоты", "64-19-7", "acetic acid", true},
+    {"Дихлорметан", "дихлорметана", "75-09-2", "dichloromethane", true},
+    {"Четырёххлористый углерод", "четырёххлористого углерода", "56-23-5",
+     "carbon tetrachloride", true},
+    {"Диэтиловый эфир", "диэтилового эфира", "60-29-7", "diethyl ether", true},
+    {"2-Бутанон", "2-бутанона", "78-93-3", "2-butanone", true},
+    {"Аммиак", "аммиака", "7664-41-7", "ammonia", false},
+};
+
+struct SubstanceEntry {
+    QString name;
+    QString genitive;
+    QString cas;
+    bool unifacAvailable = true;
+};
+
+struct MixtureSelection {
+    bool valid = false;
+    QString spec;        // "CAS:<cas1>|<cas2>" — спецификация для Python
+    QString displayName; // "Этанол – Вода" — для UI, истории, CSV
+
+    QString firstCas;
+    QString secondCas;
+    QString firstName;
+    QString secondName;
+    QString firstGenitive;
+    QString secondGenitive;
+
+    bool firstUnifac = true;
+    bool secondUnifac = true;
+
+    bool supportsUnifac() const
+    {
+        return firstUnifac && secondUnifac;
+    }
+
+    QString firstLabel() const
+    {
+        return firstGenitive.isEmpty()
+            ? QStringLiteral("компонента 1")
+            : firstGenitive;
+    }
+};
+
+constexpr int SubstanceCasRole = Qt::UserRole;
+constexpr int SubstanceNameRole = Qt::UserRole + 1;
+constexpr int SubstanceGenitiveRole = Qt::UserRole + 2;
+constexpr int SubstanceUnifacRole = Qt::UserRole + 3;
+
+QString capitalizeFirst(QString value)
+{
+    if (!value.isEmpty()) {
+        value[0] = value[0].toUpper();
+    }
+    return value;
+}
+
+QString lowerFirst(QString value)
+{
+    // Понижаем регистр первой буквы, пропуская цифры и дефисы
+    // (например, «1-Бутанол» -> «1-бутанол»).
+    for (int i = 0; i < value.size(); ++i) {
+        if (value[i].isLetter()) {
+            value[i] = value[i].toLower();
+            break;
+        }
+    }
+    return value;
+}
+
+SubstanceEntry substanceFromCombo(QComboBox *combo)
+{
+    SubstanceEntry entry;
+    const int index = combo->currentIndex();
+
+    if (index < 0) {
+        return entry;
+    }
+
+    entry.cas = combo->itemData(index, SubstanceCasRole).toString();
+    entry.name = combo->itemData(index, SubstanceNameRole).toString();
+    entry.genitive =
+        combo->itemData(index, SubstanceGenitiveRole).toString();
+    entry.unifacAvailable =
+        combo->itemData(index, SubstanceUnifacRole).toBool();
+
+    return entry;
+}
+
+bool lookupSubstanceByCas(
+    QSqlDatabase &db,
+    const QString &cas,
+    SubstanceEntry &entry
+)
+{
+    QSqlQuery query(db);
+
+    query.prepare(R"(
+        SELECT name, name_genitive, cas, unifac_available
+        FROM substances
+        WHERE cas = :cas
+    )");
+    query.bindValue(":cas", cas);
+
+    if (!query.exec() || !query.next()) {
+        return false;
+    }
+
+    entry.name = query.value(0).toString();
+    entry.genitive = query.value(1).toString();
+    entry.cas = query.value(2).toString();
+    entry.unifacAvailable = query.value(3).toInt() != 0;
+
+    return true;
+}
+
+MixtureSelection makeMixtureSelection(
+    const SubstanceEntry &first,
+    const SubstanceEntry &second
+)
+{
+    MixtureSelection selection;
+
+    if (first.cas.isEmpty() || second.cas.isEmpty()
+        || first.cas == second.cas) {
+        return selection;
+    }
+
+    selection.valid = true;
+    selection.spec = "CAS:" + first.cas + "|" + second.cas;
+    selection.displayName = first.name + " – " + second.name;
+    selection.firstCas = first.cas;
+    selection.secondCas = second.cas;
+    selection.firstName = first.name;
+    selection.secondName = second.name;
+    selection.firstGenitive = first.genitive;
+    selection.secondGenitive = second.genitive;
+    selection.firstUnifac = first.unifacAvailable;
+    selection.secondUnifac = second.unifacAvailable;
+
+    return selection;
 }
 
 QString modelDisplayName(const QString &model)
@@ -243,6 +490,20 @@ bool createDatabaseTable(QSqlDatabase &db)
         return false;
     }
 
+    // Справочник веществ для выбора компонентов смеси.
+    if (!query.exec(R"(
+        CREATE TABLE IF NOT EXISTS substances (
+            id INTEGER PRIMARY KEY AUTOINCREMENT,
+            name TEXT NOT NULL,
+            name_genitive TEXT NOT NULL,
+            cas TEXT NOT NULL UNIQUE,
+            thermo_id TEXT NOT NULL,
+            unifac_available INTEGER NOT NULL DEFAULT 1
+        )
+    )")) {
+        return false;
+    }
+
     // Миграция базы, созданной предыдущими версиями приложения.
     // Ошибка "duplicate column name" означает, что столбец уже есть.
     query.exec(
@@ -253,6 +514,37 @@ bool createDatabaseTable(QSqlDatabase &db)
         "ALTER TABLE calculations ADD COLUMN model_code TEXT NOT NULL "
         "DEFAULT 'PR'"
     );
+
+    // Начальное заполнение справочника (15–20 веществ, вшитых в базу).
+    QSqlQuery seedQuery(db);
+    seedQuery.prepare(R"(
+        INSERT OR IGNORE INTO substances (
+            name,
+            name_genitive,
+            cas,
+            thermo_id,
+            unifac_available
+        )
+        VALUES (
+            :name,
+            :genitive,
+            :cas,
+            :thermo_id,
+            :unifac_available
+        )
+    )");
+
+    for (const SubstanceSeed &seed : SUBSTANCE_SEEDS) {
+        seedQuery.bindValue(":name", seed.name);
+        seedQuery.bindValue(":genitive", seed.genitive);
+        seedQuery.bindValue(":cas", seed.cas);
+        seedQuery.bindValue(":thermo_id", seed.thermoId);
+        seedQuery.bindValue(":unifac_available", seed.unifacAvailable ? 1 : 0);
+
+        if (!seedQuery.exec()) {
+            return false;
+        }
+    }
 
     return true;
 }
@@ -1734,10 +2026,66 @@ int main(int argc, char *argv[])
         pointCount->setRange(10, 200);
         pointCount->setValue(101);
 
-        // Выбор бинарной смеси
-        auto *mixtureCombo = new QComboBox();
-        mixtureCombo->addItem("Этанол – вода", "ETHANOL_WATER");
-        mixtureCombo->addItem("Ацетон – хлороформ", "ACETONE_CHLOROFORM");
+        // Выбор компонентов смеси: из справочника веществ или по CAS-номерам
+        auto *inputModeWidget = new QWidget();
+        auto *inputModeLayout = new QHBoxLayout(inputModeWidget);
+        inputModeLayout->setContentsMargins(0, 0, 0, 0);
+
+        auto *listModeRadio = new QRadioButton("Выбор из списка");
+        auto *casModeRadio = new QRadioButton("Ввод CAS-номеров");
+        listModeRadio->setChecked(true);
+        inputModeLayout->addWidget(listModeRadio);
+        inputModeLayout->addWidget(casModeRadio);
+        inputModeLayout->addStretch();
+
+        auto *substance1Combo = new QComboBox();
+        auto *substance2Combo = new QComboBox();
+
+        QSqlQuery substancesQuery(db);
+
+        if (substancesQuery.exec(R"(
+            SELECT name, name_genitive, cas, unifac_available
+            FROM substances
+            ORDER BY id
+        )")) {
+            while (substancesQuery.next()) {
+                const QString name = substancesQuery.value(0).toString();
+                const QString genitive = substancesQuery.value(1).toString();
+                const QString cas = substancesQuery.value(2).toString();
+                const bool unifacAvailable =
+                    substancesQuery.value(3).toInt() != 0;
+                const QString label = name + " (" + cas + ")";
+
+                for (QComboBox *combo : {substance1Combo, substance2Combo}) {
+                    const int index = combo->count();
+                    combo->addItem(label, cas);
+                    combo->setItemData(index, name, SubstanceNameRole);
+                    combo->setItemData(index, genitive, SubstanceGenitiveRole);
+                    combo->setItemData(
+                        index,
+                        unifacAvailable,
+                        SubstanceUnifacRole
+                    );
+                }
+            }
+        }
+
+        const int ethanolIndex = substance1Combo->findData("64-17-5");
+        if (ethanolIndex >= 0) {
+            substance1Combo->setCurrentIndex(ethanolIndex);
+        }
+
+        const int waterIndex = substance2Combo->findData("7732-18-5");
+        if (waterIndex >= 0) {
+            substance2Combo->setCurrentIndex(waterIndex);
+        }
+
+        auto *cas1Edit = new QLineEdit();
+        auto *cas2Edit = new QLineEdit();
+        cas1Edit->setPlaceholderText("например, 64-17-5");
+        cas2Edit->setPlaceholderText("например, 7732-18-5");
+        cas1Edit->setClearButtonEnabled(true);
+        cas2Edit->setClearButtonEnabled(true);
 
         // Выбор типа расчёта
         auto *calculationTypeCombo = new QComboBox();
@@ -1746,16 +2094,24 @@ int main(int argc, char *argv[])
         calculationTypeCombo->addItem("Диаграмма P–x–y", "PXY");
 
         // Подписи полей формы
+        auto *component1Label = new QLabel("Вещество 1:");
+        auto *component2Label = new QLabel("Вещество 2:");
+        auto *cas1Label = new QLabel("CAS вещества 1:");
+        auto *cas2Label = new QLabel("CAS вещества 2:");
         auto *temperatureLabel = new QLabel("Температура:");
         auto *pressureLabel = new QLabel("Давление:");
-        auto *compositionLabel = new QLabel("Мольная доля этанола:");
+        auto *compositionLabel = new QLabel("Мольная доля компонента 1:");
         auto *temperatureMinLabel = new QLabel("Минимальная температура:");
         auto *temperatureMaxLabel = new QLabel("Максимальная температура:");
         auto *pressureMinLabel = new QLabel("Минимальное давление:");
         auto *pressureMaxLabel = new QLabel("Максимальное давление:");
         auto *pointCountLabel = new QLabel("Количество точек:");
 
-        form->addRow("Бинарная смесь:", mixtureCombo);
+        form->addRow("Способ задания компонентов:", inputModeWidget);
+        form->addRow(component1Label, substance1Combo);
+        form->addRow(component2Label, substance2Combo);
+        form->addRow(cas1Label, cas1Edit);
+        form->addRow(cas2Label, cas2Edit);
         form->addRow("Тип расчёта:", calculationTypeCombo);
         form->addRow("Термодинамическая модель:", modelCombo);
         form->addRow(temperatureLabel, temperature);
@@ -1768,6 +2124,10 @@ int main(int argc, char *argv[])
         form->addRow(pointCountLabel, pointCount);
 
         // По умолчанию дополнительные поля диапазонов скрыты.
+        cas1Label->hide();
+        cas1Edit->hide();
+        cas2Label->hide();
+        cas2Edit->hide();
         temperatureMinLabel->hide();
         temperatureMin->hide();
         temperatureMaxLabel->hide();
@@ -1871,17 +2231,41 @@ int main(int argc, char *argv[])
         DiagramResult lastDiagram;
         bool hasDiagram = false;
 
-        // Подобранные из интерфейса значения k_ij: ключ "смесь|модель"
+        // Активное (последнее успешно разрешённое) описание смеси
+        MixtureSelection activeSelection;
+        QString currentAxisLabel = "Мольная доля компонента 1";
+
+        // Подобранные из интерфейса значения k_ij: ключ "<spec>|<model>"
         QHash<QString, double> fittedKijValues;
 
-        auto updateFitStatus = [&]() {
-            const QString mixture =
-                mixtureCombo->currentData().toString();
-            const QString model =
-                modelCombo->currentData().toString();
-            const QString key = mixture + "|" + model;
+        auto currentMixtureSpecForFit = [&]() -> QString {
+            if (listModeRadio->isChecked()) {
+                SubstanceEntry first = substanceFromCombo(substance1Combo);
+                SubstanceEntry second = substanceFromCombo(substance2Combo);
 
-            if (fittedKijValues.contains(key)) {
+                if (!first.cas.isEmpty() && !second.cas.isEmpty()) {
+                    return "CAS:" + first.cas + "|" + second.cas;
+                }
+
+                return QString();
+            }
+
+            const QString firstCas = cas1Edit->text().trimmed();
+            const QString secondCas = cas2Edit->text().trimmed();
+
+            if (firstCas.isEmpty() || secondCas.isEmpty()) {
+                return QString();
+            }
+
+            return "CAS:" + firstCas + "|" + secondCas;
+        };
+
+        auto updateFitStatus = [&]() {
+            const QString mixtureSpec = currentMixtureSpecForFit();
+            const QString model = modelCombo->currentData().toString();
+            const QString key = mixtureSpec + "|" + model;
+
+            if (!mixtureSpec.isEmpty() && fittedKijValues.contains(key)) {
                 fitStatusLabel->setText(
                     "k_ij (подобран): "
                     + QString::number(
@@ -1897,30 +2281,183 @@ int main(int argc, char *argv[])
             }
         };
 
-        // Обновление интерфейса при выборе режима и смеси
+        // Разрешает текущий выбор компонентов (из списка или по CAS)
+        // в спецификацию смеси для Python: "CAS:<cas1>|<cas2>".
+        auto resolveCurrentMixture = [&](
+            MixtureSelection &selection,
+            QString &errorMessage
+        ) -> bool {
+            selection = MixtureSelection{};
+            errorMessage.clear();
+
+            if (listModeRadio->isChecked()) {
+                SubstanceEntry first = substanceFromCombo(substance1Combo);
+                SubstanceEntry second = substanceFromCombo(substance2Combo);
+
+                if (first.cas.isEmpty() || second.cas.isEmpty()) {
+                    errorMessage = "Выберите оба вещества из списка.";
+                    return false;
+                }
+
+                if (first.cas == second.cas) {
+                    errorMessage =
+                        "Компоненты смеси должны быть разными веществами.";
+                    return false;
+                }
+
+                selection = makeMixtureSelection(first, second);
+
+                if (!selection.valid) {
+                    errorMessage = "Не удалось сформировать смесь.";
+                    return false;
+                }
+
+                return true;
+            }
+
+            const QString firstCas = cas1Edit->text().trimmed();
+            const QString secondCas = cas2Edit->text().trimmed();
+
+            if (firstCas.isEmpty() || secondCas.isEmpty()) {
+                errorMessage = "Введите CAS-номера обоих веществ.";
+                return false;
+            }
+
+            try {
+                py::dict firstResult = calc.attr("resolve_component")(
+                    firstCas.toStdString()
+                ).cast<py::dict>();
+
+                py::dict secondResult = calc.attr("resolve_component")(
+                    secondCas.toStdString()
+                ).cast<py::dict>();
+
+                SubstanceEntry first;
+                first.cas = QString::fromStdString(
+                    firstResult["cas"].cast<std::string>()
+                );
+                const bool firstUnifac =
+                    firstResult["unifac_available"].cast<bool>();
+
+                if (!lookupSubstanceByCas(db, first.cas, first)) {
+                    first.name = capitalizeFirst(
+                        QString::fromStdString(
+                            firstResult["name"].cast<std::string>()
+                        )
+                    );
+                    first.genitive.clear();
+                }
+                first.unifacAvailable = firstUnifac;
+
+                SubstanceEntry second;
+                second.cas = QString::fromStdString(
+                    secondResult["cas"].cast<std::string>()
+                );
+                const bool secondUnifac =
+                    secondResult["unifac_available"].cast<bool>();
+
+                if (!lookupSubstanceByCas(db, second.cas, second)) {
+                    second.name = capitalizeFirst(
+                        QString::fromStdString(
+                            secondResult["name"].cast<std::string>()
+                        )
+                    );
+                    second.genitive.clear();
+                }
+                second.unifacAvailable = secondUnifac;
+
+                if (first.cas == second.cas) {
+                    errorMessage =
+                        "Компоненты смеси должны быть разными веществами.";
+                    return false;
+                }
+
+                selection = makeMixtureSelection(first, second);
+
+                if (!selection.valid) {
+                    errorMessage = "Не удалось сформировать смесь.";
+                    return false;
+                }
+
+                return true;
+            } catch (const py::error_already_set &error) {
+                errorMessage = pythonErrorMessage(error.what());
+                return false;
+            } catch (const std::exception &error) {
+                errorMessage = QString::fromStdString(error.what());
+                return false;
+            }
+        };
+
+        // Обновление интерфейса при выборе режима и компонентов
         auto updateCalculationInterface = [&]() {
             const QString mode =
                 calculationTypeCombo->currentData().toString();
-
-            const QString mixture =
-                mixtureCombo->currentData().toString();
-
-            const QString firstComponent =
-                mixture == "ACETONE_CHLOROFORM" ? "ацетона" : "этанола";
-
-            const QString firstComponentAxis =
-                mixture == "ACETONE_CHLOROFORM"
-                    ? "Мольная доля ацетона"
-                    : "Мольная доля этанола";
-
-            compositionLabel->setText(
-                "Мольная доля " + firstComponent + ":"
-            );
+            const bool listMode = listModeRadio->isChecked();
 
             auto setFieldVisible = [](QLabel *label, QWidget *field, bool visible) {
                 label->setVisible(visible);
                 field->setVisible(visible);
             };
+
+            setFieldVisible(component1Label, substance1Combo, listMode);
+            setFieldVisible(component2Label, substance2Combo, listMode);
+            setFieldVisible(cas1Label, cas1Edit, !listMode);
+            setFieldVisible(cas2Label, cas2Edit, !listMode);
+
+            QString firstLabelText = "компонента 1";
+            bool unifacEnabled = true;
+            bool selectionValid = false;
+
+            if (listMode) {
+                SubstanceEntry first =
+                    substanceFromCombo(substance1Combo);
+                SubstanceEntry second =
+                    substanceFromCombo(substance2Combo);
+
+                if (!first.cas.isEmpty() && !second.cas.isEmpty()
+                    && first.cas != second.cas) {
+                    MixtureSelection selection =
+                        makeMixtureSelection(first, second);
+
+                    if (selection.valid) {
+                        selectionValid = true;
+                        unifacEnabled = selection.supportsUnifac();
+                        firstLabelText = selection.firstLabel();
+                        activeSelection = selection;
+                    }
+                }
+            }
+
+            if (!selectionValid) {
+                activeSelection = MixtureSelection{};
+            }
+
+            const QString firstComponentAxis =
+                "Мольная доля " + firstLabelText;
+            currentAxisLabel = firstComponentAxis;
+
+            compositionLabel->setText(
+                "Мольная доля " + firstLabelText + ":"
+            );
+
+            if (auto *model = qobject_cast<QStandardItemModel *>(
+                    modelCombo->model())) {
+                if (auto *unifacItem = model->item(1)) {
+                    unifacItem->setEnabled(unifacEnabled);
+                    unifacItem->setToolTip(
+                        unifacEnabled
+                            ? QString()
+                            : "UNIFAC_PR недоступна: в базе thermo "
+                              "отсутствуют группы UNIFAC для выбранного "
+                              "компонента"
+                    );
+                }
+            }
+
+            if (!unifacEnabled && modelCombo->currentIndex() != 0) {
+                modelCombo->setCurrentIndex(0);
+            }
 
             const bool isPoint = mode == "POINT";
             const bool isTxy = mode == "TXY";
@@ -2002,13 +2539,55 @@ int main(int argc, char *argv[])
             }
         );
 
-        // Реакция на изменение смеси
+        // Реакция на переключение способа задания компонентов
         QObject::connect(
-            mixtureCombo,
+            casModeRadio,
+            &QRadioButton::toggled,
+            &window,
+            [updateCalculationInterface](bool) {
+                updateCalculationInterface();
+            }
+        );
+
+        // Реакция на изменение выбранных веществ из списка
+        QObject::connect(
+            substance1Combo,
             qOverload<int>(&QComboBox::currentIndexChanged),
             &window,
             [updateCalculationInterface](int) {
                 updateCalculationInterface();
+            }
+        );
+
+        QObject::connect(
+            substance2Combo,
+            qOverload<int>(&QComboBox::currentIndexChanged),
+            &window,
+            [updateCalculationInterface](int) {
+                updateCalculationInterface();
+            }
+        );
+
+        // Реакция на редактирование CAS-номеров
+        QObject::connect(
+            cas1Edit,
+            &QLineEdit::textEdited,
+            &window,
+            [&](const QString &) {
+                if (casModeRadio->isChecked()) {
+                    updateCalculationInterface();
+                }
+            }
+        );
+
+        QObject::connect(
+            cas2Edit,
+            &QLineEdit::textEdited,
+            &window,
+            [&](const QString &) {
+                if (casModeRadio->isChecked()) {
+                    updateCalculationInterface();
+                }
             }
         );
 
@@ -2031,22 +2610,16 @@ int main(int argc, char *argv[])
                 return;
             }
 
-            const QString mixture =
-                mixtureCombo->currentData().toString();
-
-            const QString axisLabel =
-                "Мольная доля " + firstComponentName(mixture);
-
             if (lastDiagram.kind == "TXY") {
                 diagramWidget->setAxisLabels(
-                    axisLabel,
+                    currentAxisLabel,
                     "Температура, K",
                     temperatureMin->value(),
                     temperatureMax->value()
                 );
             } else {
                 diagramWidget->setAxisLabels(
-                    axisLabel,
+                    currentAxisLabel,
                     "Давление, Pa",
                     pressureMin->value(),
                     pressureMax->value()
@@ -2097,12 +2670,33 @@ int main(int argc, char *argv[])
             &QPushButton::clicked,
             &window,
             [&]() {
-                const QString selectedMixture =
-                    mixtureCombo->currentData().toString();
+                MixtureSelection selection;
+                QString selectionError;
 
+                if (!resolveCurrentMixture(selection, selectionError)) {
+                    QMessageBox::warning(
+                        &window,
+                        "Некорректные компоненты",
+                        selectionError
+                    );
+                    return;
+                }
+
+                if (casModeRadio->isChecked()) {
+                    cas1Edit->setText(selection.firstCas);
+                    cas2Edit->setText(selection.secondCas);
+                }
+
+                activeSelection = selection;
+                currentAxisLabel =
+                    "Мольная доля " + selection.firstLabel();
+                compositionLabel->setText(
+                    "Мольная доля " + selection.firstLabel() + ":"
+                );
+
+                const QString selectedMixture = selection.spec;
                 const QString selectedMode =
                     calculationTypeCombo->currentData().toString();
-
                 const QString selectedModel =
                     modelCombo->currentData().toString();
 
@@ -2112,6 +2706,27 @@ int main(int argc, char *argv[])
                     fittedKijValues.contains(fitKey);
                 const double customKij =
                     hasCustomKij ? fittedKijValues.value(fitKey) : 0.0;
+
+                if (selectedModel == "UNIFAC_PR"
+                    && !selection.supportsUnifac()) {
+                    QStringList missing;
+
+                    if (!selection.firstUnifac) {
+                        missing << selection.firstName;
+                    }
+                    if (!selection.secondUnifac) {
+                        missing << selection.secondName;
+                    }
+
+                    QMessageBox::warning(
+                        &window,
+                        "Модель недоступна",
+                        "Модель UNIFAC_PR недоступна: в базе thermo "
+                        "отсутствуют группы UNIFAC для компонента(ов): "
+                            + missing.join(", ") + "."
+                    );
+                    return;
+                }
 
                 // Проверяем корректность диапазонов диаграмм.
                 if (selectedMode == "TXY"
@@ -2139,9 +2754,9 @@ int main(int argc, char *argv[])
 
                     if (selectedMode == "POINT") {
                     const QString firstComponent =
-                        firstComponentName(selectedMixture);
+                        lowerFirst(selection.firstName);
                     const QString secondComponent =
-                        secondComponentName(selectedMixture);
+                        lowerFirst(selection.secondName);
 
                     // Вызываем Python-функцию
                     py::dict result;
@@ -2167,7 +2782,7 @@ int main(int argc, char *argv[])
 
                     lastResult = CalculationResult{};
 
-                    lastResult.mixture = selectedMixture;
+                    lastResult.mixture = selection.displayName;
                     lastResult.modelCode = selectedModel;
                     lastResult.model = modelDisplayName(selectedModel);
 
@@ -2238,7 +2853,7 @@ liquid = liquidObj.cast<py::list>();
 
                     output +=
                         "Смесь: "
-                        + mixtureDisplayName(selectedMixture)
+                        + selection.displayName
                         + "\n";
 
                     output +=
@@ -2409,7 +3024,7 @@ liquid = liquidObj.cast<py::list>();
 
                         lastDiagram = DiagramResult{};
                         lastDiagram.kind = selectedMode;
-                        lastDiagram.mixture = selectedMixture;
+                        lastDiagram.mixture = selection.displayName;
                         lastDiagram.model = selectedModel;
 
                         if (selectedMode == "TXY") {
@@ -2474,8 +3089,7 @@ liquid = liquidObj.cast<py::list>();
                         exportDiagramButton->setEnabled(true);
 
                         const QString firstComponentAxis =
-                            "Мольная доля "
-                            + firstComponentName(selectedMixture);
+                            currentAxisLabel;
 
                         // Используем диапазон, заданный пользователем.
                         // Не перезаписываем введённые границы автоматически.
@@ -2566,7 +3180,7 @@ liquid = liquidObj.cast<py::list>();
                         QString output;
 
                         output += "Смесь: "
-                            + mixtureDisplayName(selectedMixture)
+                            + selection.displayName
                             + "\n";
 
                         output += "Модель: "
@@ -2648,7 +3262,7 @@ liquid = liquidObj.cast<py::list>();
                     QMessageBox::critical(
                         &window,
                         "Ошибка Python",
-                        QString::fromStdString(error.what())
+                        pythonErrorMessage(error.what())
                     );
 
                 } catch (const std::exception &error) {
@@ -2773,10 +3387,34 @@ liquid = liquidObj.cast<py::list>();
                     return;
                 }
 
-                const QString selectedMixture =
-                    mixtureCombo->currentData().toString();
                 const QString selectedModel =
                     modelCombo->currentData().toString();
+
+                MixtureSelection selection;
+                QString selectionError;
+
+                if (!resolveCurrentMixture(selection, selectionError)) {
+                    QMessageBox::warning(
+                        &window,
+                        "Некорректные компоненты",
+                        selectionError
+                    );
+                    return;
+                }
+
+                if (selectedModel == "UNIFAC_PR"
+                    && !selection.supportsUnifac()) {
+                    QMessageBox::warning(
+                        &window,
+                        "Модель недоступна",
+                        "Модель UNIFAC_PR недоступна для выбранных компонентов: "
+                        "в базе thermo отсутствуют группы UNIFAC."
+                    );
+                    return;
+                }
+
+                const QString selectedMixture = selection.spec;
+                const QString selectedDisplayName = selection.displayName;
 
                 auto *resultFile = new QTemporaryFile(&window);
 
@@ -2822,7 +3460,7 @@ liquid = liquidObj.cast<py::list>();
                     ),
                     &window,
                     [&, process, resultFile,
-                     selectedMixture, selectedModel]
+                     selectedMixture, selectedModel, selectedDisplayName]
                     (int exitCode, QProcess::ExitStatus exitStatus) {
                         fitRunning = false;
                         fitButton->setEnabled(true);
@@ -2922,7 +3560,7 @@ liquid = liquidObj.cast<py::list>();
 
                         message += "Подбор k_ij завершён.\n\n";
                         message += "Смесь: "
-                            + mixtureDisplayName(selectedMixture)
+                            + selectedDisplayName
                             + "\n";
                         message += "Модель: "
                             + modelDisplayName(selectedModel)

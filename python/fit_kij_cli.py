@@ -28,15 +28,22 @@ def main(argv=None):
     parser.add_argument("--output", required=True)
     arguments = parser.parse_args(argv)
 
-    from vle_analysis import fit_binary_interaction_parameter
+    try:
+        from vle_analysis import fit_binary_interaction_parameter
 
-    result = fit_binary_interaction_parameter(
-        arguments.mixture,
-        model=arguments.model,
-        max_points=arguments.max_points,
-        lower_bound=arguments.lower,
-        upper_bound=arguments.upper,
-    )
+        result = fit_binary_interaction_parameter(
+            arguments.mixture,
+            model=arguments.model,
+            max_points=arguments.max_points,
+            lower_bound=arguments.lower,
+            upper_bound=arguments.upper,
+        )
+    except Exception as error:
+        print(
+            "Ошибка подбора k_ij: {}".format(error),
+            file=sys.stderr,
+        )
+        return 1
 
     output_path = Path(arguments.output)
     output_path.write_text(

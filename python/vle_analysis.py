@@ -9,15 +9,18 @@ import os
 
 from scipy.optimize import differential_evolution, minimize_scalar
 
-from experimental_data import get_experimental_data
+from experimental_data import EXPERIMENTAL_VLE, get_experimental_data
 from vle_calc import (
     MIXTURES,
-    MODELS,
+    MIXTURE_MODELS,
     ChemicalConstantsPackage,
     _bubble_temperature,
     _temperature_guess,
     calculate_txy,
     _resolve_kij,
+    _resolve_mixture_spec,
+    _validate_mixture_and_model,
+    available_models,
 )
 
 
@@ -58,18 +61,16 @@ def compare_with_experiment(
     температура начала кипения и состав пара при экспериментальном
     давлении. Возвращаются отклонения по температуре и составу пара.
     """
-    if mixture not in MIXTURES:
-        raise ValueError("Неизвестная смесь: {!r}".format(mixture))
-
-    if model not in MODELS:
-        raise ValueError("Неизвестная модель: {!r}".format(model))
-
+    components = _validate_mixture_and_model(mixture, model)
     kij = _resolve_kij(mixture, model, kij)
-    data = get_experimental_data(mixture)
+
+    _, builtin_code = _resolve_mixture_spec(mixture)
+    data_key = builtin_code if builtin_code is not None else mixture
+    data = get_experimental_data(data_key)
     pressure = data["pressure_Pa"]
 
     constants, properties = ChemicalConstantsPackage.from_IDs(
-        list(MIXTURES[mixture])
+        list(components)
     )
 
     temperature_guess = _temperature_guess(properties)
@@ -149,14 +150,18 @@ def compare_with_experiment(
 
 
 def evaluate_models(mixture, max_points=None):
-    """Сравнивает с экспериментом обе модели для выбранной смеси."""
+    """Сравнивает с экспериментом доступные модели для выбранной смеси."""
+    if mixture not in MIXTURES:
+        # Для произвольной смеси проверяем корректность спецификации.
+        _resolve_mixture_spec(mixture)
+
     return {
         model: compare_with_experiment(
             mixture,
             model,
             max_points=max_points,
         )
-        for model in MODELS
+        for model in available_models(mixture)
     }
 
 
@@ -190,14 +195,19 @@ def fit_binary_interaction_parameter(
     начала кипения. Возвращает подобранное значение и показатели
     точности до и после подбора.
     """
-    if mixture not in MIXTURES:
-        raise ValueError("Неизвестная смесь: {!r}".format(mixture))
-
-    if model not in MODELS:
-        raise ValueError("Неизвестная модель: {!r}".format(model))
+    _validate_mixture_and_model(mixture, model)
 
     if lower_bound >= upper_bound:
         raise ValueError("Нижняя граница k_ij должна быть меньше верхней")
+
+    # Для спецификации CAS приводим смесь к встроенному коду, если она
+    # совпадает с одной из известных смесей (иначе экспериментальных
+    # данных для неё нет).
+    _, builtin_code = _resolve_mixture_spec(mixture)
+    data_mixture = builtin_code if builtin_code is not None else mixture
+
+    # Проверяем наличие экспериментальных данных до запуска оптимизации.
+    get_experimental_data(data_mixture)
 
     # Differential Evolution использует несколько независимых кандидатов
     # на каждой итерации. Несколько процессов распределяют вычисление
@@ -205,7 +215,7 @@ def fit_binary_interaction_parameter(
     # воспроизводимого параллельного режима.
     objective = partial(
         _kij_objective_worker,
-        mixture=mixture,
+        mixture=data_mixture,
         model=model,
         max_points=max_points,
     )
@@ -241,14 +251,14 @@ def fit_binary_interaction_parameter(
     best_kij = min(candidates, key=objective)
 
     initial = compare_with_experiment(
-        mixture,
+        data_mixture,
         model,
         kij=0.0,
         max_points=max_points,
     )
 
     fitted = compare_with_experiment(
-        mixture,
+        data_mixture,
         model,
         kij=best_kij,
         max_points=max_points,
@@ -337,11 +347,18 @@ def _format_number(value, digits=3):
 
 
 if __name__ == "__main__":
-    for mixture in ("ETHANOL_WATER", "ACETONE_CHLOROFORM"):
+    for mixture in MIXTURES:
         print("=" * 70)
         print("Смесь:", mixture)
 
-        for model in MODELS:
+        if mixture not in EXPERIMENTAL_VLE:
+            print(
+                "  Нет экспериментальных данных — сравнение с экспериментом "
+                "и подбор k_ij пропущены."
+            )
+            continue
+
+        for model in MIXTURE_MODELS[mixture]:
             stats = compare_with_experiment(mixture, model)
 
             print(
@@ -355,7 +372,7 @@ if __name__ == "__main__":
                 )
             )
 
-        fit = fit_binary_interaction_parameter(mixture)
+        fit = fit_binary_interaction_parameter(mixture, model="PR")
 
         print(
             "  k_ij ({}) = {:+.4f}: MAD(T) {:s} -> {:s} K".format(

@@ -10,6 +10,11 @@ from vle_calc import (
     calculate_pr,
     calculate_txy,
     calculate_pxy,
+    calculate_point,
+    resolve_component,
+    available_models,
+    MIXTURES,
+    MIXTURE_MODELS,
     _detect_azeotrope,
 )
 
@@ -428,11 +433,11 @@ class TestBubblePointBranchContinuity(unittest.TestCase):
 
 
 class TestFullDiagramMatrix(unittest.TestCase):
-    """Smoke-тесты всех 8 комбинаций смеси, модели и типа диаграммы."""
+    """Smoke-тесты всех доступных комбинаций смеси, модели и типа диаграммы."""
 
     def test_txy_for_every_mixture_and_model(self):
-        for mixture in ("ETHANOL_WATER", "ACETONE_CHLOROFORM"):
-            for model in ("PR", "UNIFAC_PR"):
+        for mixture in MIXTURES:
+            for model in MIXTURE_MODELS[mixture]:
                 with self.subTest(mixture=mixture, model=model):
                     result = calculate_txy(
                         temperature_min_K=300.0,
@@ -456,9 +461,10 @@ class TestFullDiagramMatrix(unittest.TestCase):
         temperatures = {
             "ETHANOL_WATER": 350.0,
             "ACETONE_CHLOROFORM": 335.0,
+            "AMMONIA_BUTANOL": 300.0,
         }
         for mixture, temperature in temperatures.items():
-            for model in ("PR", "UNIFAC_PR"):
+            for model in MIXTURE_MODELS[mixture]:
                 with self.subTest(mixture=mixture, model=model):
                     result = calculate_pxy(
                         temperature_K=temperature,
@@ -477,6 +483,214 @@ class TestFullDiagramMatrix(unittest.TestCase):
                     for value in result["y1"]:
                         self.assertGreaterEqual(value, 0.0)
                         self.assertLessEqual(value, 1.0)
+
+
+class TestAmmoniaButanol(unittest.TestCase):
+    """Смесь аммиак–бутанол: доступна модель PR, UNIFAC_PR недоступна."""
+
+    def test_pr_txy_is_available(self):
+        result = calculate_txy(
+            temperature_min_K=300.0,
+            temperature_max_K=450.0,
+            pressure_Pa=101325.0,
+            n_points=15,
+            mixture="AMMONIA_BUTANOL",
+            model="PR",
+        )
+
+        self.assertEqual(len(result["x1"]), 15)
+        self.assertEqual(len(result["y1"]), len(result["x1"]))
+        self.assertEqual(len(result["temperature_K"]), len(result["x1"]))
+        self.assertAlmostEqual(result["x1"][0], 0.0)
+        self.assertAlmostEqual(result["x1"][-1], 1.0)
+        self.assertIsNone(result["azeotrope"])
+
+        # x1=0 — чистый бутанол, x1=1 — чистый аммиак.
+        self.assertAlmostEqual(result["temperature_K"][0], 390.75, delta=5.0)
+        self.assertAlmostEqual(result["temperature_K"][-1], 239.83, delta=5.0)
+
+        for y1 in result["y1"]:
+            self.assertGreaterEqual(y1, 0.0)
+            self.assertLessEqual(y1, 1.0)
+
+        for x1, y1 in zip(result["x1"][1:-1], result["y1"][1:-1]):
+            self.assertGreaterEqual(y1, x1)
+
+    def test_pr_pxy_and_point_are_available(self):
+        result = calculate_pxy(
+            temperature_K=300.0,
+            pressure_min_Pa=1000.0,
+            pressure_max_Pa=5000000.0,
+            n_points=15,
+            mixture="AMMONIA_BUTANOL",
+            model="PR",
+        )
+
+        self.assertEqual(len(result["x1"]), 15)
+        self.assertEqual(len(result["pressure_Pa"]), len(result["x1"]))
+        for pressure in result["pressure_Pa"]:
+            self.assertGreater(pressure, 0.0)
+
+        point = calculate_point(
+            T=300.0,
+            P=101325.0,
+            x1=0.5,
+            mixture="AMMONIA_BUTANOL",
+            model="PR",
+        )
+
+        self.assertEqual(point["mixture"], "AMMONIA_BUTANOL")
+        self.assertEqual(point["model"], "PR")
+        self.assertIn(point["phase_count"], (1, 2))
+        for phase in ("liquid", "vapor"):
+            if point[phase] is not None:
+                self.assertAlmostEqual(sum(point[phase]), 1.0)
+
+    def test_unifac_model_is_rejected_for_ammonia(self):
+        with self.assertRaises(ValueError) as context:
+            calculate_txy(
+                300.0,
+                450.0,
+                101325.0,
+                n_points=5,
+                mixture="AMMONIA_BUTANOL",
+                model="UNIFAC_PR",
+            )
+        self.assertIn("UNIFAC_PR", str(context.exception))
+
+        with self.assertRaises(ValueError):
+            calculate_point(
+                T=300.0,
+                P=101325.0,
+                x1=0.5,
+                mixture="AMMONIA_BUTANOL",
+                model="UNIFAC_PR",
+            )
+
+        with self.assertRaises(ValueError):
+            calculate_pxy(
+                temperature_K=300.0,
+                pressure_min_Pa=1000.0,
+                pressure_max_Pa=1000000.0,
+                mixture="AMMONIA_BUTANOL",
+                model="UNIFAC_PR",
+            )
+
+
+class TestCustomMixtures(unittest.TestCase):
+    """Смеси, задаваемые парой CAS-номеров (формат 'CAS:cas1|cas2')."""
+
+    def test_resolve_component_by_cas(self):
+        ethanol = resolve_component("64-17-5")
+
+        self.assertEqual(ethanol["cas"], "64-17-5")
+        self.assertEqual(ethanol["name"], "ethanol")
+        self.assertEqual(ethanol["formula"], "C2H6O")
+        self.assertTrue(ethanol["unifac_available"])
+
+        ammonia = resolve_component("7664-41-7")
+        self.assertEqual(ammonia["cas"], "7664-41-7")
+        self.assertFalse(ammonia["unifac_available"])
+
+        with self.assertRaises(ValueError):
+            resolve_component("not-a-cas")
+
+    def test_cas_specification_matches_builtin_ethanol_water(self):
+        builtin = calculate_point(
+            T=340.0,
+            P=101325.0,
+            x1=0.5,
+            mixture="ETHANOL_WATER",
+            model="PR",
+        )
+        custom = calculate_point(
+            T=340.0,
+            P=101325.0,
+            x1=0.5,
+            mixture="CAS:64-17-5|7732-18-5",
+            model="PR",
+        )
+
+        self.assertEqual(custom["mixture"], "CAS:64-17-5|7732-18-5")
+        self.assertEqual(custom["phase_count"], builtin["phase_count"])
+        self.assertAlmostEqual(
+            custom["temperature_K"], builtin["temperature_K"]
+        )
+        self.assertEqual(custom["liquid"], builtin["liquid"])
+        self.assertEqual(custom["vapor"], builtin["vapor"])
+
+        self.assertEqual(
+            set(available_models("CAS:64-17-5|7732-18-5")),
+            {"PR", "UNIFAC_PR"},
+        )
+
+    def test_custom_benzene_toluene_unifac(self):
+        self.assertEqual(
+            set(available_models("CAS:71-43-2|108-88-3")),
+            {"PR", "UNIFAC_PR"},
+        )
+
+        result = calculate_txy(
+            temperature_min_K=300.0,
+            temperature_max_K=450.0,
+            pressure_Pa=101325.0,
+            n_points=7,
+            mixture="CAS:71-43-2|108-88-3",
+            model="UNIFAC_PR",
+        )
+
+        self.assertEqual(len(result["x1"]), 7)
+        # x1=0 — чистый толуол (Tb ≈ 383.75 K), x1=1 — чистый бензол (≈ 353.22 K).
+        self.assertGreater(result["temperature_K"][0], result["temperature_K"][-1])
+        self.assertAlmostEqual(result["temperature_K"][0], 383.75, delta=4.0)
+        self.assertAlmostEqual(result["temperature_K"][-1], 353.22, delta=4.0)
+
+        for y1 in result["y1"]:
+            self.assertGreaterEqual(y1, 0.0)
+            self.assertLessEqual(y1, 1.0)
+
+    def test_unifac_rejected_for_custom_ammonia_pair(self):
+        pair = "CAS:7664-41-7|71-36-3"
+        self.assertEqual(available_models(pair), ("PR",))
+
+        with self.assertRaises(ValueError) as context:
+            calculate_txy(
+                300.0,
+                450.0,
+                101325.0,
+                n_points=5,
+                mixture=pair,
+                model="UNIFAC_PR",
+            )
+        self.assertIn("UNIFAC_PR", str(context.exception))
+
+        with self.assertRaises(ValueError):
+            calculate_point(
+                T=300.0,
+                P=101325.0,
+                x1=0.5,
+                mixture=pair,
+                model="UNIFAC_PR",
+            )
+
+    def test_invalid_cas_specification_is_rejected(self):
+        with self.assertRaises(ValueError):
+            calculate_point(
+                T=300.0,
+                P=101325.0,
+                x1=0.5,
+                mixture="CAS:not-a-cas|64-17-5",
+                model="PR",
+            )
+
+        with self.assertRaises(ValueError):
+            calculate_point(
+                T=300.0,
+                P=101325.0,
+                x1=0.5,
+                mixture="CAS:64-17-5|64-17-5",
+                model="PR",
+            )
 
 
 if __name__ == "__main__":
